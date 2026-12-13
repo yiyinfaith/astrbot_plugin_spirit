@@ -385,76 +385,50 @@ class ExploreHandlers:
             "region_name": region_display_name
         })
 
-    _EXPLORE_KEYWORDS = frozenset({"离开", "退出", "结束", "exit", "quit", "地图", "map", "查看"})
-    _COORD_PATTERN = re.compile(r"^[A-Za-z]\d{1,2}$")
+    async def cmd_move_coord(self, event: AstrMessageEvent):
+        """
+        探索中坐标移动（通过正则指令注册，仅在已唤醒且处于探索状态时响应）
+        """
+        is_wake = bool(
+            getattr(event, "is_at_or_wake_command", False)
+            or getattr(event, "is_wake", False)
+        )
+        if not is_wake:
+            return
 
-    def is_explore_action(self, user_id: str, action: str) -> bool:
-        """判断输入是否属于探索快捷动作，避免误拦截其他指令或正常聊天"""
-        act = action.strip()
-        if not act:
-            return False
-        if act in self._EXPLORE_KEYWORDS or act.lower() in self._EXPLORE_KEYWORDS:
-            return True
-        exp_map = self.wm.get_active_map(user_id)
-        if exp_map is not None:
-            return self.wm.parse_coordinate(act, exp_map) is not None
-        return bool(self._COORD_PATTERN.match(act))
+        user_id = event.get_sender_id()
+        if not await self.plugin.db.async_player_exists(user_id):
+            return
+
+        state, state_data = await self.plugin.db.async_get_game_state(user_id)
+        if state != "exploring":
+            return
+
+        action = event.message_str.strip()
+        async for result in self.handle_explore_action(event, user_id, action, state_data):
+            yield result
+        event.stop_event()
 
     async def handle_explore_action(self, event: AstrMessageEvent, user_id: str, action: str, state_data: dict):
         """
-        处理探索快捷操作（复用 AstrBot 全局指令前缀）
-        
-        Args:
-            event: 消息事件
-            user_id: 用户ID
-            action: 去掉前缀后的操作内容（如 "B2", "离开", "地图"）
-            state_data: 游戏状态数据
+        处理探索坐标移动与格子事件结算
         """
         CellType, EventType = self._get_imports()
         prefix = self.plugin.get_command_prefix(event)
-        
-        # 获取活跃地图
+
         exp_map = self.wm.get_active_map(user_id)
         if not exp_map:
-            # 地图不存在，清除状态
             await self.plugin.db.async_clear_game_state(user_id)
-            yield event.plain_result("❌ 探索已结束，地图数据丢失")
-            return
-        
-        # 离开地图
-        if action in ["离开", "退出", "结束", "exit", "quit"]:
-            result = self.wm.complete_exploration(user_id)
-            
-            # 发放奖励
-            rewards = result.get("rewards", {})
-            if rewards.get("coins", 0) > 0:
-                await self.pm.add_currency(user_id, coins=rewards["coins"])
-            if rewards.get("exp", 0) > 0:
-                await self.pm.add_exp(user_id, rewards["exp"])
-            
-            # 清除游戏状态
-            await self.plugin.db.async_clear_game_state(user_id)
-            
-            yield event.plain_result(result["message"])
-            return
-        
-        # 显示地图（图片）
-        if action in ["地图", "map", "查看"]:
-            region_name = state_data.get("region_name", "")
-            async for msg in self._send_map_image(event, exp_map, region_name=region_name):
-                yield msg
+            yield event.plain_result("❌ 探索已结束，地图数据丢失，请重新发送「精灵探索」")
             return
 
-        
-        # 解析坐标
         coord = self.wm.parse_coordinate(action, exp_map)
         if not coord:
             yield event.plain_result(
-                f"❓ 无效输入: {action}\n"
+                f"❓ 坐标超出当前地图范围: {action}\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"发送 \"{prefix}坐标\" 移动（如 \"{prefix}B2\"）\n"
-                f"发送 \"{prefix}地图\" 查看当前地图\n"
-                f"发送 \"{prefix}离开\" 结束探索"
+                f"发送 {prefix}坐标 移动（如 {prefix}B2）\n"
+                f"发送「精灵地图」查看当前地图 | 「精灵离开」结束探索"
             )
             return
         

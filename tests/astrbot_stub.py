@@ -10,6 +10,35 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
 
+class FakePlain:
+    def __init__(self, text: str):
+        self.text = str(text)
+
+    def __str__(self) -> str:
+        return self.text
+
+
+class FakeNode:
+    def __init__(self, content: List[Any], uin: str = "0", name: str = ""):
+        self.content = list(content)
+        self.uin = uin
+        self.name = name
+
+
+class FakeNodes:
+    def __init__(self, nodes: List[Any]):
+        self.nodes = list(nodes)
+
+
+class FakePlainResult(str):
+    """兼容字符串断言与 maybe_forward 的 .chain 属性"""
+
+    def __new__(cls, text: str):
+        obj = super().__new__(cls, text)
+        obj.chain = [FakePlain(text)]
+        return obj
+
+
 class FakeImage:
     def __init__(self, data: bytes):
         self.data = data
@@ -29,12 +58,16 @@ class FakeEvent:
         umo: str = "test:group:1001",
         is_wake: bool = False,
         consumed_prefix: str = "",
+        platform_name: str = "test",
+        self_id: str = "999999",
     ):
         self._sender_id = str(sender_id)
         self.message_str = message_str
         self._sender_name = sender_name
         self._group_id = str(group_id)
         self.unified_msg_origin = umo
+        self._platform_name = platform_name
+        self._self_id = str(self_id)
         self.is_wake = is_wake
         self.is_at_or_wake_command = is_wake
         self._extras: Dict[str, Any] = {}
@@ -55,11 +88,14 @@ class FakeEvent:
     def get_group_id(self) -> str:
         return self._group_id
 
+    def get_self_id(self) -> str:
+        return self._self_id
+
     def get_platform_name(self) -> str:
-        return "test"
+        return self._platform_name
 
     def plain_result(self, text: str) -> str:
-        return text
+        return FakePlainResult(text)
 
     def chain_result(self, chain: List[Any]) -> List[Any]:
         return chain
@@ -123,6 +159,13 @@ def install_astrbot_stub(data_root: Path) -> None:
             raise AssertionError(f"不允许使用 command_group({name})")
 
         @staticmethod
+        def regex(pattern: str):
+            def decorator(fn):
+                fn._regex_pattern = pattern
+                return fn
+            return decorator
+
+        @staticmethod
         def event_message_type(msg_type: Any, priority: int = 0):
             def decorator(fn):
                 fn._event_message_type = msg_type
@@ -182,6 +225,9 @@ def install_astrbot_stub(data_root: Path) -> None:
     web_mod.error_response = lambda msg, status_code=400: {"status": status_code, "error": msg}
 
     comp_mod.Image = FakeImage
+    comp_mod.Plain = FakePlain
+    comp_mod.Node = FakeNode
+    comp_mod.Nodes = FakeNodes
 
     for name, mod in [
         ("astrbot", astrbot),

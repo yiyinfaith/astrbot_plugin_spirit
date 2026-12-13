@@ -221,8 +221,8 @@ class PlayerHandlers:
             "精灵治疗 - 恢复所有精灵血量与状态\n"
             "精灵排行 [胜场|等级|金币|钻石|精灵] - 查看全服排行榜\n"
             "精灵帮助 - 显示本帮助（别名：精灵菜单）\n\n"
-            "📌 精灵管理\n"
-            "精灵背包 - 查看持有的精灵列表\n"
+            "📌 精灵与背包\n"
+            "精灵背包 [精灵|物品] - 一页查看货币、精灵与道具\n"
             "精灵详情 <序号> - 查看精灵详细数值与技能\n"
             "精灵队伍 - 查看当前出战队伍\n"
             "精灵上阵 <序号> - 从背包上阵精灵到队伍\n"
@@ -230,21 +230,24 @@ class PlayerHandlers:
             "精灵进化 [序号] - 查看可进化列表或进化指定精灵\n"
             "精灵改名 <序号> <新名> - 给精灵起昵称\n"
             "精灵放生 <序号> - 放生精灵（不可逆）\n\n"
-            "📌 冒险与战斗\n"
+            "📌 冒险与探索\n"
             "精灵区域 - 查看可探索区域与解锁条件\n"
             "精灵探索 [区域名] - 进入迷雾地图探索\n"
+            f"{prefix}A1~H8 - 探索中移动到指定坐标\n"
             "精灵地图 - 查看当前探索地图\n"
             "精灵战斗 - 发起快速野外战斗\n"
             "精灵离开 - 结算离开当前探索或退出战斗\n\n"
-            "📌 商店与物品\n"
+            "📌 战斗内指令\n"
+            "精灵1~4 / 精灵技能 <1~4> - 释放对应技能\n"
+            "精灵捕捉 [精灵球名] - 查看可用球或捕捉野生精灵\n"
+            "精灵道具 [物品名] - 查看或使用战斗道具\n"
+            "精灵切换 [序号] - 查看或切换出战精灵\n"
+            "精灵逃跑 - 尝试逃离当前战斗\n\n"
+            "📌 商店与使用\n"
             "精灵商店 [分类] - 查看商店商品\n"
             "精灵购买 <物品> [数量] - 购买道具\n"
             "精灵出售 <物品> [数量] - 出售背包道具\n"
-            "精灵物品 - 查看背包物品\n"
-            "精灵使用 <物品> [精灵序号] - 使用药水/糖果/增益等道具\n\n"
-            "📌 探索与战斗内快捷操作（与普通指令共用全局前缀）\n"
-            f"探索中：{prefix}A1 移动 | {prefix}地图 | {prefix}离开\n"
-            f"战斗中：{prefix}1~4 放技能 | {prefix}捕捉 [球名] | {prefix}用 [物品] | {prefix}换 [序号] | {prefix}逃跑"
+            "精灵使用 <物品> [精灵序号] - 使用药水/糖果/增益等道具"
         )
         yield event.plain_result(help_text)
 
@@ -485,59 +488,6 @@ class PlayerHandlers:
             f"获得: 💰{total_earn}\n"
             f"剩余: {owned - amount}个"
         )
-
-    async def cmd_items(self, event: AstrMessageEvent):
-        """
-        查看背包物品
-        指令: /精灵 物品
-        """
-        user_id = event.get_sender_id()
-        player = await self.pm.get_player(user_id)
-        if not player:
-            yield event.plain_result("❌ 你还不是训练师哦，发送「精灵注册」")
-            return
-
-        inventory = await self.pm.get_inventory(user_id)
-        if not inventory:
-            yield event.plain_result("🎒 背包空空如也~\n去商店看看吧: 精灵商店")
-            return
-
-        # 按类型分组
-        items_by_type = {}
-        for item_id, count in inventory.items():
-            if count <= 0:
-                continue
-            item = self.config.get_item("items", item_id)
-            if not item:
-                continue
-            item_type = item.get("type", "other")
-            if item_type not in items_by_type:
-                items_by_type[item_type] = []
-            items_by_type[item_type].append((item, count))
-
-        type_order = ["capture", "heal", "revive", "stamina", "exp", "evolution", "buff", "tool", "gift", "material", "special", "subscription"]
-        type_icons = {"capture": "🔮", "heal": "💊", "revive": "💖", "stamina": "⚡",
-                      "exp": "🍬", "evolution": "💎", "buff": "✨", "tool": "🔧", "gift": "🎁", "material": "🧩",
-                      "special": "⚗️", "subscription": "🎫"}
-
-        text = "🎒 我的背包\n━━━━━━━━━━━━\n"
-        text += f"💰 金币: {player['coins']}  💎 钻石: {player['diamonds']}\n"
-        text += "━━━━━━━━━━━━"
-
-        for item_type in type_order:
-            if item_type not in items_by_type:
-                continue
-            items = items_by_type[item_type]
-            icon = type_icons.get(item_type, "📦")
-            type_name = self._get_item_type_name(item_type)
-            text += f"\n\n{icon} 【{type_name}】\n"
-            for item, count in sorted(items, key=lambda x: x[0].get("rarity", 1), reverse=True):
-                text += f"  {item['name']} x{count}\n"
-
-        text += "\n━━━━━━━━━━━━\n"
-        text += "💡 使用: 精灵使用 物品名 [精灵序号]\n"
-        text += "💡 出售: 精灵出售 物品名 [数量]"
-        yield event.plain_result(text)
 
     async def cmd_use_item(self, event: AstrMessageEvent, item_name: str = "", target: int = 1):
         """

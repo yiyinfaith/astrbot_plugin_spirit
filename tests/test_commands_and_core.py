@@ -44,17 +44,33 @@ def test_commands_prefix_and_no_admin_commands(tmp_path):
         cls = type(plugin)
         cmd_names = []
         aliases = []
+        regex_patterns = []
+        event_listeners = []
         for attr in dir(cls):
             fn = getattr(cls, attr, None)
             if hasattr(fn, "_cmd_name"):
                 cmd_names.append(fn._cmd_name)
                 aliases.extend(fn._cmd_alias)
+            if hasattr(fn, "_regex_pattern"):
+                regex_patterns.append(fn._regex_pattern)
+            if hasattr(fn, "_event_message_type"):
+                event_listeners.append(attr)
 
-        assert len(cmd_names) == 24
+        # 28 条标准指令（移除精灵物品，新增 5 条精灵前缀战斗指令）+ 1 条坐标正则，无全局监听器
+        assert len(cmd_names) == 28
+        assert regex_patterns == [r"^[A-Ha-h][1-8]$"]
+        assert event_listeners == []
         for name in cmd_names + aliases:
             assert name.startswith("精灵"), f"指令 {name} 未以「精灵」开头"
 
-        # 确认已删除两个原管理员指令及已移除别名
+        # 确认正式战斗指令均已注册
+        for expected in ("精灵技能", "精灵捕捉", "精灵道具", "精灵切换", "精灵逃跑"):
+            assert expected in cmd_names
+        for expected_alias in ("精灵1", "精灵2", "精灵3", "精灵4"):
+            assert expected_alias in aliases
+
+        # 确认已删除两个原管理员指令、精灵物品及已移除别名
+        assert "精灵物品" not in cmd_names + aliases
         assert "精灵重载配置" not in cmd_names
         assert "精灵统计" not in cmd_names
         assert "重载配置" not in cmd_names
@@ -62,16 +78,19 @@ def test_commands_prefix_and_no_admin_commands(tmp_path):
         assert "精灵我" not in cmd_names + aliases
         assert "精灵信息" not in cmd_names + aliases
 
-        # 确认帮助文案不含旧指令组格式、已移除别名或管理员指令
+        # 确认帮助文案不含旧指令组格式、已移除指令或管理员指令
         help_res = asyncio.run(run_cmd(plugin.cmd_help(FakeEvent("u1"))))
         help_text = "\n".join(map(str, help_res))
         assert "/精灵 " not in help_text
+        assert "精灵物品" not in help_text
         assert "精灵我" not in help_text
         assert "精灵信息" not in help_text
         assert "重载配置" not in help_text
         assert "统计" not in help_text
         assert "有bug" not in help_text
         assert "精灵战斗" in help_text
+        assert "精灵切换" in help_text
+        assert "精灵道具" in help_text
 
         # 确认已注册 WebUI 接口
         assert len(ctx.registered_web_apis) >= 20
@@ -135,7 +154,7 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
         asyncio.run(plugin.terminate())
 
 
-def test_quick_battle_and_leave_regression(tmp_path):
+def test_quick_battle_and_registered_battle_commands(tmp_path):
     plugin, _ = load_plugin(
         tmp_path,
         {"debug": {"auto_win": True}},
@@ -150,6 +169,10 @@ def test_quick_battle_and_leave_regression(tmp_path):
             await plugin.player_manager.add_monster("u2", m)
             await plugin.player_manager.set_team("u2", [m.instance_id])
 
+            # 0. 非战斗态发战斗指令给出清晰提示
+            idle_out = await run_cmd(plugin.cmd_battle_flee(FakeEvent("u2", "精灵逃跑")))
+            assert "没有在战斗中" in str(idle_out[0])
+
             # 1. 发起快速野外战斗（原版此处必崩溃）
             ev_start = FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")
             out = await run_cmd(plugin.cmd_battle(ev_start))
@@ -157,24 +180,16 @@ def test_quick_battle_and_leave_regression(tmp_path):
             st, _ = await plugin.db.async_get_game_state("u2")
             assert st == "battling"
 
-            # 2. 战斗中普通未唤醒消息 & 其他指令应自动放行、不被吞掉
-            ev_chat = FakeEvent("u2", "1", is_wake=False)
-            assert await run_cmd(plugin.handle_game_action(ev_chat)) == []
-            assert ev_chat.stopped is False
+            # 2. 战斗中查看道具列表（精灵道具）、捕捉列表（精灵捕捉）、切换列表（精灵切换）
+            item_out = await run_cmd(plugin.cmd_battle_item(FakeEvent("u2", "精灵道具")))
+            assert "没有可在战斗中使用的道具" in str(item_out[0])
+            switch_out = await run_cmd(plugin.cmd_battle_switch(FakeEvent("u2", "精灵切换")))
+            assert "没有其他可切换" in str(switch_out[0])
 
-            ev_other_cmd = FakeEvent("u2", "精灵背包", is_wake=True, consumed_prefix="/")
-            assert await run_cmd(plugin.handle_game_action(ev_other_cmd)) == []
-            assert ev_other_cmd.stopped is False
-
-            ev_ai_chat = FakeEvent("u2", "今天天气怎么样", is_wake=True)
-            assert await run_cmd(plugin.handle_game_action(ev_ai_chat)) == []
-            assert ev_ai_chat.stopped is False
-
-            # 3. 发送全局前缀技能指令（AstrBot 剥离 `/` 后 message_str="1", is_wake=True）击败野生精灵
-            ev_atk = FakeEvent("u2", "1", is_wake=True, consumed_prefix="/")
-            out2 = await run_cmd(plugin.handle_game_action(ev_atk))
+            # 3. 使用「精灵1」别名释放第 1 个技能（开启 auto_win 必然一击获胜）
+            ev_atk = FakeEvent("u2", "精灵1", is_wake=True, consumed_prefix="/")
+            out2 = await run_cmd(plugin.cmd_battle_skill(ev_atk))
             assert any("战斗胜利" in str(x) for x in out2)
-            assert ev_atk.stopped is True
             st2, _ = await plugin.db.async_get_game_state("u2")
             assert st2 == ""
 
@@ -190,7 +205,9 @@ def test_quick_battle_and_leave_regression(tmp_path):
         asyncio.run(plugin.terminate())
 
 
-def test_explore_leave_clears_state_and_shop_full_heal(tmp_path):
+def test_merged_bag_forward_and_coord_regex(tmp_path):
+    from astrbot_stub import FakeNodes
+
     plugin, _ = load_plugin(tmp_path, {"map_settings": {"fog_of_war": False}})
     try:
         async def scenario():
@@ -203,33 +220,56 @@ def test_explore_leave_clears_state_and_shop_full_heal(tmp_path):
             await plugin.player_manager.add_monster("u3", m)
             await plugin.player_manager.set_team("u3", [m.instance_id])
 
-            # 购买全满药水并使用，应回满 HP（回归测试）
+            # 购买全满药水与精灵球，测试合并背包一页看全 & 分类筛选 & QQ合并转发
             await plugin.player_manager.add_currency("u3", coins=5000)
             buy_out = await run_cmd(plugin.cmd_buy(FakeEvent("u3"), "全满药水", 1))
             assert "购买成功" in buy_out[0]
+            await run_cmd(plugin.cmd_buy(FakeEvent("u3"), "精灵球", 5))
+
+            bag_all = await run_cmd(plugin.cmd_bag(FakeEvent("u3")))
+            assert "我的精灵" in str(bag_all[0])
+            assert "我的物品" in str(bag_all[0])
+            assert "水灵精" in str(bag_all[0])
+            assert "精灵球 x5" in str(bag_all[0])
+
+            bag_m = await run_cmd(plugin.cmd_bag(FakeEvent("u3"), "精灵"))
+            assert "我的精灵" in str(bag_m[0]) and "我的物品" not in str(bag_m[0])
+
+            bag_i = await run_cmd(plugin.cmd_bag(FakeEvent("u3"), "物品"))
+            assert "我的物品" in str(bag_i[0]) and "我的精灵" not in str(bag_i[0])
+
+            # 添加更多精灵使行数超阈值，验证 QQ(aiocqhttp) 平台自动转为合并转发
+            for _ in range(10):
+                extra = MonsterInstance.from_template(tpl, level=5, config_manager=plugin.game_config)
+                await plugin.player_manager.add_monster("u3", extra)
+            qq_bag = await run_cmd(plugin.cmd_bag(FakeEvent("u3", platform_name="aiocqhttp")))
+            assert isinstance(qq_bag[0], list) and isinstance(qq_bag[0][0], FakeNodes)
+
+            # 使用全满药水回满 HP（回归测试）
             use_out = await run_cmd(plugin.cmd_use_item(FakeEvent("u3"), "全满药水", 1))
             assert "全满药水" in use_out[0]
             ms = await plugin.player_manager.get_monsters("u3")
             assert ms[0]["current_hp"] == ms[0]["max_hp"]
 
-            # 探索进入、非动作放行、快捷查看地图与离开状态清理
+            # 非探索态发坐标正则，应静默忽略
+            ev_idle_coord = FakeEvent("u3", "A1", is_wake=True, consumed_prefix="/")
+            assert await run_cmd(plugin.cmd_move_coord(ev_idle_coord)) == []
+            assert ev_idle_coord.stopped is False
+
+            # 探索进入、未唤醒坐标忽略、唤醒坐标响应与离开状态清理
             exp_out = await run_cmd(plugin.cmd_explore(FakeEvent("u3"), "新手森林"))
             assert any("新手森林" in str(x) for x in exp_out)
             st, _ = await plugin.db.async_get_game_state("u3")
             assert st == "exploring"
 
-            ev_noise = FakeEvent("u3", "修仙签到", is_wake=True, consumed_prefix="/")
-            assert await run_cmd(plugin.handle_game_action(ev_noise)) == []
-            assert ev_noise.stopped is False
-
             ev_unwaked = FakeEvent("u3", "A1", is_wake=False)
-            assert await run_cmd(plugin.handle_game_action(ev_unwaked)) == []
+            assert await run_cmd(plugin.cmd_move_coord(ev_unwaked)) == []
             assert ev_unwaked.stopped is False
 
-            ev_map = FakeEvent("u3", "地图", is_wake=True, consumed_prefix="/")
-            map_out = await run_cmd(plugin.handle_game_action(ev_map))
-            assert len(map_out) >= 1
-            assert ev_map.stopped is True
+            ev_waked = FakeEvent("u3", "A1", is_wake=True, consumed_prefix="/")
+            move_out = await run_cmd(plugin.cmd_move_coord(ev_waked))
+            assert len(move_out) >= 1
+            assert ev_waked.stopped is True
 
             leave_out = await run_cmd(plugin.cmd_leave(FakeEvent("u3")))
             assert len(leave_out) >= 1

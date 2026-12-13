@@ -54,56 +54,134 @@ class MonsterHandlers:
         }
         return icons.get(status, "")
 
-    async def cmd_bag(self, event: AstrMessageEvent):
+    _ITEM_TYPE_ORDER = [
+        "capture", "heal", "revive", "stamina", "exp", "evolution",
+        "buff", "tool", "gift", "material", "special", "subscription",
+        "cure_status", "full_restore", "other",
+    ]
+    _ITEM_TYPE_LABELS = {
+        "capture": ("🔮", "捕捉"),
+        "heal": ("💊", "治疗"),
+        "revive": ("💖", "复活"),
+        "stamina": ("⚡", "体力"),
+        "exp": ("🍬", "经验"),
+        "evolution": ("💎", "进化"),
+        "buff": ("✨", "增益"),
+        "tool": ("🔧", "道具"),
+        "gift": ("🎁", "礼包"),
+        "material": ("🧩", "材料"),
+        "special": ("⚗️", "特殊"),
+        "subscription": ("🎫", "订阅"),
+        "cure_status": ("🧪", "解异常"),
+        "full_restore": ("🌟", "全恢复"),
+        "other": ("📦", "其他"),
+    }
+
+    async def cmd_bag(self, event: AstrMessageEvent, category: str = ""):
         """
-        查看精灵背包
-        指令: /精灵 背包
+        查看精灵背包（一页看全货币、精灵与道具，支持按「精灵」或「物品」筛选）
+        指令: 精灵背包 [精灵|物品]
         """
         user_id = event.get_sender_id()
 
-        if not await self.pm.player_exists(user_id):
+        player = await self.pm.get_player(user_id)
+        if not player:
             yield event.plain_result("❌ 你还不是训练师哦，发送「精灵注册」")
             return
 
-        monsters = await self.pm.get_monsters(user_id)
-
-        if not monsters:
-            yield event.plain_result(
-                "📦 你的背包空空如也~\n"
-                "发送「精灵探索 新手森林」去捕捉精灵吧！"
-            )
+        cat = (category or "").strip()
+        if cat in ("", "全部", "all"):
+            show_monsters, show_items = True, True
+        elif cat in ("精灵", "宠物", "monsters"):
+            show_monsters, show_items = True, False
+        elif cat in ("物品", "道具", "items"):
+            show_monsters, show_items = False, True
+        else:
+            yield event.plain_result("❌ 未知筛选分类，请使用「精灵背包」、「精灵背包 精灵」或「精灵背包 物品」")
             return
 
-        lines = ["📦 精灵背包", "━━━━━━━━━━━━━━━━━━━━"]
+        monsters = await self.pm.get_monsters(user_id) if show_monsters else []
+        inventory = await self.pm.get_inventory(user_id) if show_items else {}
 
-        for i, m in enumerate(monsters, 1):
-            name = m.get("nickname") or m.get("name", "???")
-            level = m.get("level", 1)
-            types = m.get("types", [])
-            rarity = m.get("rarity", 3)
-            current_hp = m.get("current_hp", 0)
-            max_hp = m.get("max_hp", 1)
-            is_team = m.get("_is_in_team", False)
-            status = m.get("status", "")
+        items_by_type = {}
+        total_item_kinds = 0
+        for item_id, count in inventory.items():
+            if count <= 0:
+                continue
+            item = self.config.get_item("items", item_id) or {
+                "id": item_id,
+                "name": item_id,
+                "type": "other",
+                "rarity": 1,
+            }
+            item_type = item.get("type", "other")
+            if item_type not in self._ITEM_TYPE_LABELS:
+                item_type = "other"
+            items_by_type.setdefault(item_type, []).append((item, count))
+            total_item_kinds += 1
 
-            # 属性图标
-            type_icons = ""
-            for t in types:
-                type_config = self.config.get_item("types", t)
-                if type_config:
-                    type_icons += type_config.get("icon", "")
+        lines = [
+            "🎒 精灵背包",
+            "━━━━━━━━━━━━━━━━━━━━",
+            f"💰 金币: {player['coins']}  💎 钻石: {player['diamonds']}",
+        ]
 
-            team_mark = "⚔️" if is_team else "　"
-            stars = "⭐" * min(rarity, 5)
-            hp_percent = int(current_hp / max_hp * 100) if max_hp > 0 else 0
-            status_icon = self._get_status_icon(status)
+        if show_monsters:
+            lines.append("")
+            lines.append(f"🐾 【我的精灵】({len(monsters)}/{self.pm.MAX_MONSTER_CAPACITY})")
+            if not monsters:
+                lines.append("  暂无精灵，发送「精灵探索 新手森林」去捕捉吧！")
+            else:
+                for i, m in enumerate(monsters, 1):
+                    name = m.get("nickname") or m.get("name", "???")
+                    level = m.get("level", 1)
+                    types = m.get("types", [])
+                    rarity = m.get("rarity", 3)
+                    current_hp = m.get("current_hp", 0)
+                    max_hp = m.get("max_hp", 1)
+                    is_team = m.get("_is_in_team", False)
+                    status = m.get("status", "")
 
-            lines.append(f"{team_mark}{i}. {name} Lv.{level} {type_icons} {status_icon}")
-            lines.append(f"　　HP:{hp_percent}% {stars}")
+                    type_icons = ""
+                    for t in types:
+                        type_config = self.config.get_item("types", t)
+                        if type_config:
+                            type_icons += type_config.get("icon", "")
 
+                    team_mark = "⚔️" if is_team else "　"
+                    stars = "⭐" * min(rarity, 5)
+                    hp_percent = int(current_hp / max_hp * 100) if max_hp > 0 else 0
+                    status_icon = self._get_status_icon(status)
+
+                    lines.append(f"{team_mark}{i}. {name} Lv.{level} {type_icons} {status_icon}".rstrip())
+                    lines.append(f"　　HP:{hp_percent}% {stars}")
+
+        if show_items:
+            lines.append("")
+            lines.append(f"📦 【我的物品】({total_item_kinds} 种)")
+            if not items_by_type:
+                lines.append("  暂无物品，发送「精灵商店」看看吧！")
+            else:
+                for item_type in self._ITEM_TYPE_ORDER:
+                    if item_type not in items_by_type:
+                        continue
+                    icon, type_name = self._ITEM_TYPE_LABELS[item_type]
+                    lines.append(f"  {icon} {type_name}：")
+                    for item, count in sorted(
+                        items_by_type[item_type],
+                        key=lambda x: x[0].get("rarity", 1),
+                        reverse=True,
+                    ):
+                        lines.append(f"    • {item['name']} x{count}")
+
+        lines.append("")
         lines.append("━━━━━━━━━━━━━━━━━━━━")
-        lines.append("⚔️=队伍中")
-        lines.append("发送「精灵详情 序号」查看详情")
+        if show_monsters:
+            lines.append("⚔️=出战中 | 精灵详情 <序号> | 精灵上阵 <序号>")
+        if show_items:
+            lines.append("💡 精灵使用 <物品名> [精灵序号] | 精灵出售 <物品名> [数量]")
+        if show_monsters and show_items:
+            lines.append("🔎 可按分类查看：精灵背包 精灵 / 精灵背包 物品")
 
         yield event.plain_result("\n".join(lines))
 

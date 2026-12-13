@@ -8,9 +8,9 @@ from typing import Any, AsyncIterator
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
-from astrbot.core.star.filter.event_message_type import EventMessageType
 
 from .core import BattleSystem, ConfigManager, PlayerManager, WorldManager
+from .core.forward import maybe_forward
 from .database import Database
 from .handlers import BattleHandlers, ExploreHandlers, MonsterHandlers, PlayerHandlers
 from .webui import SpiritAdminAPI
@@ -236,77 +236,20 @@ class SpiritGamePlugin(Star):
     ) -> AsyncIterator[Any]:
         try:
             async for item in gen:
-                yield item
+                yield maybe_forward(event, item)
         except OverflowError:
             yield event.plain_result("❌ 输入数值过大，请缩小后重试")
         except Exception as exc:
             logger.error(f"[{PLUGIN_NAME}] 指令执行异常: {exc}", exc_info=True)
             yield event.plain_result("❌ 指令执行出错了，请检查参数或稍后重试")
 
-    # ==================== 探索/战斗内快捷操作（复用 AstrBot 全局指令前缀） ====================
+    # ==================== 探索坐标移动（正则单指令） ====================
 
-    @filter.event_message_type(EventMessageType.ALL, priority=1)
-    async def handle_game_action(self, event: AstrMessageEvent):
-        """
-        处理探索/战斗内的快捷操作消息（直接复用 AstrBot 全局指令唤醒机制）。
-        仅精确匹配当前状态的合法动作词，非动作词一律放行，不干扰其他指令或正常聊天。
-        """
-        msg = event.message_str.strip()
-        if not msg:
-            return
-
-        is_wake = bool(
-            getattr(event, "is_at_or_wake_command", False)
-            or getattr(event, "is_wake", False)
-        )
-
-        # AstrBot WakingCheckStage 会先将全局 wake_prefix 剥离并置 is_at_or_wake_command=True；
-        # 若事件尚未剥离前缀（如测试或特定适配器），按全局前缀列表兼容匹配并剥离。
-        action = msg
-        prefixes = self._get_wake_prefixes(event)
-        matched_prefix = ""
-        for p in prefixes:
-            if p and msg.startswith(p):
-                matched_prefix = p
-                break
-
-        if not is_wake:
-            if not matched_prefix:
-                return
-            action = msg[len(matched_prefix):].strip()
-        elif matched_prefix:
-            get_extra = getattr(event, "get_extra", None)
-            consumed = get_extra("_consumed_wake_prefix") if callable(get_extra) else None
-            if not consumed:
-                action = msg[len(matched_prefix):].strip()
-
-        if not action:
-            return
-
-        user_id = event.get_sender_id()
-        if not await self.db.async_player_exists(user_id):
-            return
-
-        state, state_data = await self.db.async_get_game_state(user_id)
-        if not state:
-            return
-
-        if state == "exploring":
-            if not self.explore_handlers.is_explore_action(user_id, action):
-                return
-            async for result in self._guard(
-                event, self.explore_handlers.handle_explore_action(event, user_id, action, state_data)
-            ):
-                yield result
-            event.stop_event()
-        elif state == "battling":
-            if not self.battle_handlers.is_battle_action(action):
-                return
-            async for result in self._guard(
-                event, self.battle_handlers.handle_battle_action(event, user_id, action, state_data)
-            ):
-                yield result
-            event.stop_event()
+    @filter.regex(r"^[A-Ha-h][1-8]$")
+    async def cmd_move_coord(self, event: AstrMessageEvent):
+        """探索中移动到指定坐标（需带全局唤醒前缀，如 /A1、/B2）"""
+        async for result in self._guard(event, self.explore_handlers.cmd_move_coord(event)):
+            yield result
 
     # ==================== 基础指令 ====================
 
@@ -349,9 +292,9 @@ class SpiritGamePlugin(Star):
     # ==================== 精灵管理指令 ====================
 
     @filter.command("精灵背包")
-    async def cmd_bag(self, event: AstrMessageEvent):
-        """查看精灵背包"""
-        async for result in self._guard(event, self.monster_handlers.cmd_bag(event)):
+    async def cmd_bag(self, event: AstrMessageEvent, category: str = ""):
+        """查看精灵与物品背包（支持筛选：精灵 / 物品）"""
+        async for result in self._guard(event, self.monster_handlers.cmd_bag(event, category)):
             yield result
 
     @filter.command("精灵详情")
@@ -428,6 +371,38 @@ class SpiritGamePlugin(Star):
         async for result in self._guard(event, self.explore_handlers.cmd_leave(event)):
             yield result
 
+    # ==================== 战斗内操作指令 ====================
+
+    @filter.command("精灵技能", alias={"精灵1", "精灵2", "精灵3", "精灵4"})
+    async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
+        """战斗中释放对应序号的技能（可直接发 精灵1~4）"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, skill_index)):
+            yield result
+
+    @filter.command("精灵捕捉")
+    async def cmd_battle_catch(self, event: AstrMessageEvent, ball_name: str = ""):
+        """战斗中查看可用精灵球或投球捕捉野生精灵"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_catch(event, ball_name)):
+            yield result
+
+    @filter.command("精灵道具")
+    async def cmd_battle_item(self, event: AstrMessageEvent, item_name: str = ""):
+        """战斗中查看或使用药水等战斗道具"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_item(event, item_name)):
+            yield result
+
+    @filter.command("精灵切换")
+    async def cmd_battle_switch(self, event: AstrMessageEvent, position: int = 0):
+        """战斗中查看或切换出战精灵"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_switch(event, position)):
+            yield result
+
+    @filter.command("精灵逃跑")
+    async def cmd_battle_flee(self, event: AstrMessageEvent):
+        """战斗中尝试逃离"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_flee(event)):
+            yield result
+
     # ==================== 商店与物品指令 ====================
 
     @filter.command("精灵商店")
@@ -446,12 +421,6 @@ class SpiritGamePlugin(Star):
     async def cmd_sell(self, event: AstrMessageEvent, item_name: str = "", amount: int = 1):
         """出售物品"""
         async for result in self._guard(event, self.player_handlers.cmd_sell(event, item_name, amount)):
-            yield result
-
-    @filter.command("精灵物品")
-    async def cmd_items(self, event: AstrMessageEvent):
-        """查看背包物品"""
-        async for result in self._guard(event, self.player_handlers.cmd_items(event)):
             yield result
 
     @filter.command("精灵使用")

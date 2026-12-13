@@ -1,12 +1,12 @@
 """
 战斗相关指令处理器
-- 快速野外战斗、探索触发战斗、捕捉、道具、切换精灵与逃跑
-- 统一通过数据库状态 + 操作前缀驱动，避免会话阻塞与异常
+- 快速野外战斗、探索触发战斗
+- 正式战斗指令：精灵技能(精灵1~4)、精灵捕捉、精灵道具、精灵切换、精灵逃跑
 """
 
 import random
 import re
-from typing import Dict, Optional, TYPE_CHECKING
+from typing import Dict, Optional, Tuple, TYPE_CHECKING
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
@@ -19,6 +19,8 @@ if TYPE_CHECKING:
 
 class BattleHandlers:
     """战斗相关指令处理器"""
+
+    _SKILL_ALIAS_RE = re.compile(r"^精灵([1-4])$")
 
     def __init__(self, plugin: "SpiritGamePlugin"):
         self.plugin = plugin
@@ -135,6 +137,37 @@ class BattleHandlers:
         self._active_battles.clear()
         return count
 
+    def _battle_hint_footer(self, prefix: str) -> str:
+        return (
+            "━━━━━━━━━━━━━━━━━━━━\n"
+            f"发送「{prefix}精灵1~4」放技能 | 「{prefix}精灵道具 [物品名]」用道具\n"
+            f"发送「{prefix}精灵捕捉 [球名]」捕捉 | 「{prefix}精灵切换 [序号]」换宠 | 「{prefix}精灵逃跑」逃离"
+        )
+
+    async def _require_active_battle(
+        self, event: AstrMessageEvent
+    ) -> Tuple[Optional[str], Optional[str], Optional[object], Optional[dict], Optional[str]]:
+        """校验玩家当前是否处于活跃战斗中"""
+        user_id = event.get_sender_id()
+        umo = event.unified_msg_origin
+
+        if not await self.pm.player_exists(user_id):
+            return user_id, umo, None, None, "❌ 你还不是训练师哦，发送「精灵注册」"
+
+        state, state_data = await self.plugin.db.async_get_game_state(user_id)
+        battle = self.get_active_battle(umo, user_id)
+        if state != "battling" or not battle or not battle.is_active:
+            if state == "battling":
+                await self.plugin.db.async_clear_game_state(user_id)
+            return user_id, umo, None, None, "❌ 你当前没有在战斗中，可发送「精灵战斗」或「精灵探索」遇敌"
+
+        if not battle.player_monster:
+            self.clear_active_battle(umo, user_id)
+            await self.plugin.db.async_clear_game_state(user_id)
+            return user_id, umo, None, None, "❌ 战斗数据异常，已重置战斗状态"
+
+        return user_id, umo, battle, state_data, None
+
     async def cmd_battle(self, event: AstrMessageEvent):
         """
         快速野外战斗
@@ -160,8 +193,7 @@ class BattleHandlers:
                 f"⚔️ 你正在战斗中！\n\n"
                 f"{battle_text}\n\n"
                 f"{skill_menu}\n\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"发送「{prefix}1~4」使用技能 | 「{prefix}捕捉」捕捉 | 「{prefix}逃跑」逃离"
+                f"{self._battle_hint_footer(prefix)}"
             )
             return
 
@@ -218,7 +250,7 @@ class BattleHandlers:
             config_manager=self.config,
         )
 
-        # 写入数据库战斗状态，统一走前缀战斗处理流程
+        # 写入数据库战斗状态
         await self.plugin.db.async_set_game_state(
             user_id,
             "battling",
@@ -233,8 +265,6 @@ class BattleHandlers:
 
         async for resp in self.start_battle_from_state(event, user_id):
             yield resp
-
-    # ==================== 前缀触发的战斗处理 ====================
 
     async def start_battle_from_state(self, event: AstrMessageEvent, user_id: str):
         """从数据库状态启动战斗（由快速战斗或探索触发）"""
@@ -296,310 +326,303 @@ class BattleHandlers:
             f"{battle_type_text}\n\n"
             f"{battle_text}\n\n"
             f"{skill_menu}\n\n"
-            f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"发送「{prefix}1~4」使用技能 | 「{prefix}用 物品名」使用道具\n"
-            f"发送「{prefix}捕捉」捕捉 | 「{prefix}换 序号」换宠 | 「{prefix}逃跑」逃离"
+            f"{self._battle_hint_footer(prefix)}"
         )
 
         message_id = await self._send_battle_message(event, battle_start_text, recall_previous=False)
         if message_id is None:
             yield event.plain_result(battle_start_text)
 
-    _FLEE_KEYWORDS = frozenset({"逃跑", "逃", "跑", "run", "flee", "逃走", "离开"})
-    _CATCH_PREFIXES = ("捕捉", "捕", "抓", "catch", "捕获")
-    _SWITCH_COMPACT_RE = re.compile(r"^换\d+$")
+    # ==================== 正式战斗指令 ====================
 
-    def is_battle_action(self, action: str) -> bool:
-        """判断输入是否属于战斗快捷动作，避免误拦截其他指令或正常聊天"""
-        act = action.strip()
-        if not act:
-            return False
-        low = act.lower()
-        if act in self._FLEE_KEYWORDS or low in self._FLEE_KEYWORDS:
-            return True
-        if act.isdigit() and 1 <= int(act) <= 99:
-            return True
-        if act.startswith(self._CATCH_PREFIXES) or low.startswith("catch"):
-            return True
-        if act == "用" or act.startswith("用 ") or low == "use" or low.startswith("use "):
-            return True
-        if act.startswith("用") and len(act) > 1:
-            cand = act[1:].strip()
-            if cand and (
-                cand in self.config.items
-                or any(cand in v.get("name", "") for v in self.config.items.values())
-            ):
-                return True
-        if (
-            act == "换"
-            or act.startswith("换 ")
-            or low == "switch"
-            or low.startswith("switch ")
-            or self._SWITCH_COMPACT_RE.match(act)
-        ):
-            return True
-        return False
-
-    async def handle_battle_action(
-        self, event: AstrMessageEvent, user_id: str, action: str, state_data: dict
-    ):
-        """处理战斗快捷操作（复用 AstrBot 全局指令前缀）"""
+    async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
+        """
+        释放精灵技能
+        指令: 精灵1 / 精灵2 / 精灵3 / 精灵4 / 精灵技能 <1~4>
+        """
         _, _, BattleAction, ActionType, _ = self._get_imports()
-
-        prefix = self.plugin.get_command_prefix(event)
-        umo = event.unified_msg_origin
-
-        battle = self._active_battles.get(f"{umo}:{user_id}")
-        if not battle or not battle.is_active:
-            await self.plugin.db.async_clear_game_state(user_id)
-            yield event.plain_result("❌ 战斗已结束")
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        if err:
+            yield event.plain_result(err)
             return
+
+        # 兼容别名「精灵1」~「精灵4」触发时未传参的情况
+        if skill_index <= 0:
+            first_token = event.message_str.strip().split()[0] if event.message_str.strip() else ""
+            # 剥离可能残留的前缀
+            prefix = self.plugin.get_command_prefix(event)
+            if prefix and first_token.startswith(prefix):
+                first_token = first_token[len(prefix):]
+            m = self._SKILL_ALIAS_RE.match(first_token)
+            if m:
+                skill_index = int(m.group(1))
 
         player_monster = battle.player_monster
-        if not player_monster:
-            self.clear_active_battle(umo, user_id)
-            await self.plugin.db.async_clear_game_state(user_id)
-            yield event.plain_result("❌ 战斗数据异常")
+        skills = player_monster.get("skills", [])
+        if not skills:
+            yield event.plain_result("❌ 当前出战精灵没有可用技能")
             return
 
-        battle_action = None
-
-        # 逃跑
-        if action in ["逃跑", "逃", "跑", "run", "flee", "逃走", "离开"]:
-            battle_action = BattleAction(action_type=ActionType.FLEE, actor_id="")
-
-        # 使用物品（格式: 用 物品名 或 use 物品名）
-        elif action.startswith("用 ") or action.startswith("用") or action.lower().startswith("use "):
-            if action.lower().startswith("use "):
-                item_name = action[4:].strip()
-            elif action.startswith("用 "):
-                item_name = action[2:].strip()
-            else:
-                item_name = action[1:].strip()
-
-            if not item_name:
-                inventory = await self.pm.get_inventory(user_id)
-                usable_items = []
-                for item_id, count in inventory.items():
-                    item = self.config.get_item("items", item_id)
-                    if item and item.get("type") in ["heal", "cure_status", "full_restore"]:
-                        usable_items.append((item, count))
-
-                if not usable_items:
-                    yield event.plain_result("❌ 你没有可在战斗中使用的物品")
-                    return
-
-                lines = ["🎒 可使用的物品：", "━━━━━━━━━━━━━━━━━━━━"]
-                for item, count in usable_items:
-                    lines.append(f"• {item['name']} x{count}")
-                lines.append(f"\n发送「{prefix}用 物品名」使用物品")
-                yield event.plain_result("\n".join(lines))
-                return
-
-            item = self.config.get_item("items", item_name)
-            if not item:
-                for k, v in self.config.items.items():
-                    if item_name in k or item_name in v.get("name", ""):
-                        item = v
-                        break
-
-            if not item:
-                yield event.plain_result(f"❌ 找不到物品: {item_name}")
-                return
-
-            if not await self.pm.has_item(user_id, item["id"]):
-                yield event.plain_result(f"❌ 你没有 {item['name']}")
-                return
-
-            item_type = item.get("type", "")
-            if item_type not in ["heal", "cure_status", "full_restore"]:
-                yield event.plain_result(f"❌ {item['name']} 不能在战斗中使用")
-                return
-
-            await self.pm.use_item(user_id, item["id"])
-            battle_action = BattleAction(
-                action_type=ActionType.ITEM,
-                actor_id=player_monster.get("instance_id", ""),
-                item_id=item["id"],
-            )
-
-        # 捕捉
-        elif action.startswith(("捕捉", "捕", "抓", "catch", "捕获")):
-            if not battle.can_catch:
-                yield event.plain_result("❌ 这场战斗无法捕捉精灵！")
-                return
-
-            inventory = await self.pm.get_inventory(user_id)
-            items_config = self.config.items
-            available_balls = []
-            for item_id, count in inventory.items():
-                if count > 0:
-                    item_config = items_config.get(item_id, {})
-                    if item_config.get("type") == "capture":
-                        capture_rate = item_config.get("effect", {}).get("capture_rate", 1.0)
-                        available_balls.append(
-                            {
-                                "id": item_id,
-                                "name": item_config.get("name", item_id),
-                                "count": count,
-                                "capture_rate": capture_rate,
-                            }
-                        )
-
-            available_balls.sort(key=lambda x: x["capture_rate"])
-
-            if not available_balls:
-                yield event.plain_result("❌ 你没有任何精灵球！请先发送「精灵商店 精灵球」购买。")
-                return
-
-            parts = action.split(maxsplit=1)
-            selected_ball = None
-
-            if len(parts) >= 2:
-                ball_name = parts[1].strip()
-                for ball in available_balls:
-                    if ball["name"] == ball_name or ball["id"] == ball_name:
-                        selected_ball = ball
-                        break
-
-                if not selected_ball:
-                    yield event.plain_result(f"❌ 你没有 {ball_name}，或它不是精灵球！")
-                    return
-            else:
-                enemy_monster = battle.enemy_monster
-                enemy_name = (
-                    enemy_monster.get("nickname") or enemy_monster.get("name", "???")
-                    if enemy_monster
-                    else "???"
-                )
-                enemy_rarity = enemy_monster.get("rarity", 3) if enemy_monster else 3
-                rarity_stars = "⭐" * enemy_rarity
-
-                current_hp = enemy_monster.get("current_hp", 1) if enemy_monster else 1
-                max_hp = enemy_monster.get("stats", {}).get("hp", 1) if enemy_monster else 1
-                hp_percent = current_hp / max_hp if max_hp > 0 else 1.0
-                hp_bar = "█" * int(hp_percent * 10) + "░" * (10 - int(hp_percent * 10))
-
-                catch_config = self.config.catch_config
-                rarity_rates = catch_config.get("rarity_catch_rates", {})
-                base_rate = rarity_rates.get(str(enemy_rarity), 0.5)
-
-                hp_config = catch_config.get("hp_modifier", {})
-                hp_min = hp_config.get("min_multiplier", 0.0)
-                hp_max = hp_config.get("max_multiplier", 1.0)
-                hp_modifier = hp_max - (hp_max - hp_min) * hp_percent
-                min_rate = catch_config.get("min_catch_rate", 0.01) * 100
-                max_rate = catch_config.get("max_catch_rate", 0.95) * 100
-
-                lines = [
-                    f"🎯 捕捉目标: {enemy_name} {rarity_stars}",
-                    f"❤️ 血量: [{hp_bar}] {current_hp}/{max_hp} ({hp_percent * 100:.0f}%)",
-                    f"📊 基础捕捉率: {base_rate * 100:.0f}% | 血量加成: ×{hp_modifier:.2f}",
-                    "━━━━━━━━━━━━━━━━━━",
-                    "📦 可用精灵球：",
-                ]
-
-                for ball in available_balls:
-                    ball_rate = ball["capture_rate"]
-                    if ball_rate >= 255:
-                        rate_desc = "必定成功"
-                    else:
-                        est_rate = (
-                            base_rate
-                            * hp_modifier
-                            * ball_rate
-                            * self.plugin.catch_rate_multiplier
-                            * 100
-                        )
-                        est_rate = min(max_rate, max(min_rate, est_rate))
-                        rate_desc = f"≈{est_rate:.0f}%"
-                    lines.append(f"  • {ball['name']} ×{ball['count']} ({rate_desc})")
-
-                lines.append("━━━━━━━━━━━━━━━━━━")
-                lines.append(f"💡 使用方法: {prefix}捕捉 精灵球名称")
-                lines.append(f"   例如: {prefix}捕捉 高级精灵球")
-
-                yield event.plain_result("\n".join(lines))
-                return
-
-            battle_action = BattleAction(
-                action_type=ActionType.CATCH,
-                actor_id="",
-                ball_id=selected_ball["id"],
-            )
-
-        # 换精灵
-        elif action.startswith("换") or action.lower().startswith("switch"):
-            if self._SWITCH_COMPACT_RE.match(action):
-                parts = ["换", action[1:]]
-            else:
-                parts = action.split()
-            if len(parts) >= 2:
-                try:
-                    switch_idx = int(parts[1]) - 1
-                    available = battle.get_player_available_monsters()
-
-                    for idx, m in available:
-                        if idx == switch_idx:
-                            battle_action = BattleAction(
-                                action_type=ActionType.SWITCH,
-                                actor_id=player_monster.get("instance_id", ""),
-                                switch_to_id=m.get("instance_id", ""),
-                            )
-                            break
-
-                    if not battle_action:
-                        yield event.plain_result("❌ 无效的精灵序号")
-                        return
-                except ValueError:
-                    yield event.plain_result(f"❌ 请输入正确的序号，如:「{prefix}换 2」")
-                    return
-            else:
-                available = battle.get_player_available_monsters()
-                lines = ["可切换的精灵："]
-                for idx, m in available:
-                    if idx != battle.player_active_index:
-                        name = m.get("nickname") or m.get("name", "???")
-                        hp = m.get("current_hp", 0)
-                        max_hp = m.get("max_hp", 1)
-                        lines.append(f"{idx + 1}. {name} HP:{hp}/{max_hp}")
-                lines.append(f"发送「{prefix}换 序号」切换，如:「{prefix}换 2」")
-                yield event.plain_result("\n".join(lines))
-                return
-
-        # 技能（数字）
-        elif action.isdigit():
-            skill_index = int(action)
-            skills = player_monster.get("skills", [])
-
-            if skill_index < 1 or skill_index > len(skills):
-                yield event.plain_result(f"❌ 请输入 1 到 {len(skills)} 的技能序号")
-                return
-
-            skill_id = skills[skill_index - 1]
-            battle_action = BattleAction(
-                action_type=ActionType.SKILL,
-                actor_id=player_monster.get("instance_id", ""),
-                skill_id=skill_id,
-            )
-
-        else:
+        if skill_index < 1 or skill_index > len(skills):
+            skill_menu = self.battle_system.get_skill_menu_text(battle)
             yield event.plain_result(
-                f"❓ 无效输入: {action}\n"
-                f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"发送「{prefix}1~4」使用技能\n"
-                f"发送「{prefix}逃跑」逃离战斗\n"
-                f"发送「{prefix}捕捉」捕捉精灵\n"
-                f"发送「{prefix}用 物品名」使用物品\n"
-                f"发送「{prefix}换 序号」切换精灵"
+                f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵1 或 精灵技能 1）\n\n{skill_menu}"
             )
             return
 
-        # 执行回合
+        battle_action = BattleAction(
+            action_type=ActionType.SKILL,
+            actor_id=player_monster.get("instance_id", ""),
+            skill_id=skills[skill_index - 1],
+        )
+        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+            yield resp
+
+    async def cmd_battle_catch(self, event: AstrMessageEvent, ball_name: str = ""):
+        """
+        捕捉野生精灵
+        指令: 精灵捕捉 [精灵球名]
+        """
+        _, _, BattleAction, ActionType, _ = self._get_imports()
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        if err:
+            yield event.plain_result(err)
+            return
+
+        if not battle.can_catch:
+            yield event.plain_result("❌ 这场战斗无法捕捉精灵！")
+            return
+
+        inventory = await self.pm.get_inventory(user_id)
+        items_config = self.config.items
+        available_balls = []
+        for item_id, count in inventory.items():
+            if count > 0:
+                item_config = items_config.get(item_id, {})
+                if item_config.get("type") == "capture":
+                    capture_rate = item_config.get("effect", {}).get("capture_rate", 1.0)
+                    available_balls.append(
+                        {
+                            "id": item_id,
+                            "name": item_config.get("name", item_id),
+                            "count": count,
+                            "capture_rate": capture_rate,
+                        }
+                    )
+
+        available_balls.sort(key=lambda x: x["capture_rate"])
+        if not available_balls:
+            yield event.plain_result("❌ 你没有任何精灵球！请先发送「精灵商店 精灵球」购买。")
+            return
+
+        ball_name = (ball_name or "").strip()
+        if not ball_name:
+            enemy_monster = battle.enemy_monster
+            enemy_name = (
+                enemy_monster.get("nickname") or enemy_monster.get("name", "???")
+                if enemy_monster
+                else "???"
+            )
+            enemy_rarity = enemy_monster.get("rarity", 3) if enemy_monster else 3
+            rarity_stars = "⭐" * enemy_rarity
+
+            current_hp = enemy_monster.get("current_hp", 1) if enemy_monster else 1
+            max_hp = enemy_monster.get("stats", {}).get("hp", 1) if enemy_monster else 1
+            hp_percent = current_hp / max_hp if max_hp > 0 else 1.0
+            hp_bar = "█" * int(hp_percent * 10) + "░" * (10 - int(hp_percent * 10))
+
+            catch_config = self.config.catch_config
+            rarity_rates = catch_config.get("rarity_catch_rates", {})
+            base_rate = rarity_rates.get(str(enemy_rarity), 0.5)
+
+            hp_config = catch_config.get("hp_modifier", {})
+            hp_min = hp_config.get("min_multiplier", 0.0)
+            hp_max = hp_config.get("max_multiplier", 1.0)
+            hp_modifier = hp_max - (hp_max - hp_min) * hp_percent
+            min_rate = catch_config.get("min_catch_rate", 0.01) * 100
+            max_rate = catch_config.get("max_catch_rate", 0.95) * 100
+
+            lines = [
+                f"🎯 捕捉目标: {enemy_name} {rarity_stars}",
+                f"❤️ 血量: [{hp_bar}] {current_hp}/{max_hp} ({hp_percent * 100:.0f}%)",
+                f"📊 基础捕捉率: {base_rate * 100:.0f}% | 血量加成: ×{hp_modifier:.2f}",
+                "━━━━━━━━━━━━━━━━━━",
+                "📦 可用精灵球：",
+            ]
+
+            for ball in available_balls:
+                ball_rate = ball["capture_rate"]
+                if ball_rate >= 255:
+                    rate_desc = "必定成功"
+                else:
+                    est_rate = (
+                        base_rate
+                        * hp_modifier
+                        * ball_rate
+                        * self.plugin.catch_rate_multiplier
+                        * 100
+                    )
+                    est_rate = min(max_rate, max(min_rate, est_rate))
+                    rate_desc = f"≈{est_rate:.0f}%"
+                lines.append(f"  • {ball['name']} ×{ball['count']} ({rate_desc})")
+
+            lines.append("━━━━━━━━━━━━━━━━━━")
+            lines.append("💡 使用方法: 精灵捕捉 <精灵球名>")
+            lines.append("   例如: 精灵捕捉 高级精灵球")
+            yield event.plain_result("\n".join(lines))
+            return
+
+        selected_ball = None
+        for ball in available_balls:
+            if ball["name"] == ball_name or ball["id"] == ball_name:
+                selected_ball = ball
+                break
+
+        if not selected_ball:
+            yield event.plain_result(f"❌ 你没有 {ball_name}，或它不是精灵球！")
+            return
+
+        battle_action = BattleAction(
+            action_type=ActionType.CATCH,
+            actor_id="",
+            ball_id=selected_ball["id"],
+        )
+        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+            yield resp
+
+    async def cmd_battle_item(self, event: AstrMessageEvent, item_name: str = ""):
+        """
+        在战斗中使用道具
+        指令: 精灵道具 [物品名]
+        """
+        _, _, BattleAction, ActionType, _ = self._get_imports()
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        if err:
+            yield event.plain_result(err)
+            return
+
+        item_name = (item_name or "").strip()
+        if not item_name:
+            inventory = await self.pm.get_inventory(user_id)
+            usable_items = []
+            for item_id, count in inventory.items():
+                if count <= 0:
+                    continue
+                item = self.config.get_item("items", item_id)
+                if item and item.get("type") in ["heal", "cure_status", "full_restore"]:
+                    usable_items.append((item, count))
+
+            if not usable_items:
+                yield event.plain_result("❌ 你没有可在战斗中使用的道具")
+                return
+
+            lines = ["🎒 可在战斗中使用的道具：", "━━━━━━━━━━━━━━━━━━━━"]
+            for item, count in usable_items:
+                lines.append(f"• {item['name']} x{count}")
+            lines.append("\n💡 发送「精灵道具 物品名」使用道具")
+            yield event.plain_result("\n".join(lines))
+            return
+
+        item = self.config.get_item("items", item_name)
+        if not item:
+            for k, v in self.config.items.items():
+                if item_name in k or item_name in v.get("name", ""):
+                    item = v
+                    break
+
+        if not item:
+            yield event.plain_result(f"❌ 找不到道具: {item_name}")
+            return
+
+        if not await self.pm.has_item(user_id, item["id"]):
+            yield event.plain_result(f"❌ 你没有 {item['name']}")
+            return
+
+        if item.get("type", "") not in ["heal", "cure_status", "full_restore"]:
+            yield event.plain_result(f"❌ {item['name']} 不能在战斗中使用")
+            return
+
+        await self.pm.use_item(user_id, item["id"])
+        battle_action = BattleAction(
+            action_type=ActionType.ITEM,
+            actor_id=battle.player_monster.get("instance_id", ""),
+            item_id=item["id"],
+        )
+        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+            yield resp
+
+    async def cmd_battle_switch(self, event: AstrMessageEvent, position: int = 0):
+        """
+        在战斗中切换出战精灵
+        指令: 精灵切换 [序号]
+        """
+        _, _, BattleAction, ActionType, _ = self._get_imports()
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        if err:
+            yield event.plain_result(err)
+            return
+
+        available = battle.get_player_available_monsters()
+        if position <= 0:
+            lines = ["🔄 可切换的精灵："]
+            has_other = False
+            for idx, m in available:
+                if idx != battle.player_active_index:
+                    has_other = True
+                    name = m.get("nickname") or m.get("name", "???")
+                    hp = m.get("current_hp", 0)
+                    max_hp = m.get("max_hp", 1)
+                    lines.append(f"{idx + 1}. {name} HP:{hp}/{max_hp}")
+            if not has_other:
+                yield event.plain_result("❌ 队伍中没有其他可切换的存活精灵")
+                return
+            lines.append("💡 发送「精灵切换 序号」切换，如：精灵切换 2")
+            yield event.plain_result("\n".join(lines))
+            return
+
+        switch_idx = position - 1
+        battle_action = None
+        for idx, m in available:
+            if idx == switch_idx:
+                if idx == battle.player_active_index:
+                    yield event.plain_result("❌ 该精灵已经在场上战斗中了")
+                    return
+                battle_action = BattleAction(
+                    action_type=ActionType.SWITCH,
+                    actor_id=battle.player_monster.get("instance_id", ""),
+                    switch_to_id=m.get("instance_id", ""),
+                )
+                break
+
+        if not battle_action:
+            yield event.plain_result("❌ 无效的精灵序号，发送「精灵切换」查看可切换列表")
+            return
+
+        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+            yield resp
+
+    async def cmd_battle_flee(self, event: AstrMessageEvent):
+        """
+        尝试逃离当前战斗
+        指令: 精灵逃跑
+        """
+        _, _, BattleAction, ActionType, _ = self._get_imports()
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        if err:
+            yield event.plain_result(err)
+            return
+
+        battle_action = BattleAction(action_type=ActionType.FLEE, actor_id="")
+        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+            yield resp
+
+    # ==================== 回合执行与结算 ====================
+
+    async def _execute_turn(self, event, user_id, umo, battle, battle_action, state_data):
+        """执行单个战斗回合并更新状态"""
         turn_result = await self.battle_system.process_turn(battle, battle_action)
         turn_messages = "\n".join(turn_result.messages)
 
-        # 战斗结束判定
         if turn_result.battle_ended:
             async for resp in self._handle_battle_end_with_state(
                 event, user_id, umo, battle, turn_result, turn_messages, state_data
@@ -621,7 +644,7 @@ class BattleHandlers:
                     hp = m.get("current_hp", 0)
                     max_hp = m.get("max_hp", 1)
                     lines.append(f"{idx + 1}. {name} HP:{hp}/{max_hp}")
-                lines.append(f"发送「{prefix}换 序号」切换精灵")
+                lines.append("💡 发送「精灵切换 序号」切换精灵")
                 yield event.plain_result("\n".join(lines))
                 return
 

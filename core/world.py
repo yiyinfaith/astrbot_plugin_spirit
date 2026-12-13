@@ -1667,8 +1667,8 @@ class MapImageRenderer:
             draw.text((width // 2, y), pos_text,
                       fill=self.COLORS['text'], font=font)
             
-            # 操作提示 - 使用动态前缀并用双引号包裹
-            hint_text = f"发送 \"{action_prefix}坐标\" 移动，\"{action_prefix}离开\" 退出"
+            # 操作提示 - 跟随全局前缀
+            hint_text = f"发送 {action_prefix}坐标 移动，{action_prefix}精灵离开 退出"
             draw.text((self.padding + 10, y + 28), hint_text,
                       fill=self.COLORS['text_dim'], font=font)
     
