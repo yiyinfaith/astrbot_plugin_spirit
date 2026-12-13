@@ -134,6 +134,7 @@ class BattleState:
     exp_gained: int = 0
     coins_gained: int = 0
     items_dropped: List[Dict] = field(default_factory=list)
+    notes: List[str] = field(default_factory=list)  # 升级后的提示：新技能、可以进化
 
     @property
     def player_monster(self) -> Optional[Dict]:

@@ -29,7 +29,7 @@
     "name": "冰霜女王",
     "description": "统治冰霜雪原的冰之女王，能冻结一切生命",
     "types": ["ice"],
-    "level": 25,
+    "level": 22,
     "base_stats": {
       "hp": 180,
       "attack": 50,
@@ -56,7 +56,7 @@
     "name": "炎龙之王",
     "description": "火山深处的霸主，炽热的火焰之王",
     "types": ["fire", "dark"],
-    "level": 30,
+    "level": 29,
     "base_stats": {
       "hp": 200,
       "attack": 85,
@@ -84,7 +84,7 @@
     "name": "深海霸主",
     "description": "统治深海的古老巨龙",
     "types": ["water", "ice"],
-    "level": 40,
+    "level": 36,
     "base_stats": {
       "hp": 308,
       "attack": 82,
@@ -112,7 +112,7 @@
     "name": "沼泽巨兽",
     "description": "迷雾沼泽深处的远古巨兽，被毒雾包裹",
     "types": ["water", "ground"],
-    "level": 42,
+    "level": 43,
     "base_stats": {
       "hp": 380,
       "attack": 95,
@@ -140,7 +140,7 @@
     "name": "圣光天使",
     "description": "圣光神殿的守护者，神圣的光之使者",
     "types": ["light"],
-    "level": 45,
+    "level": 50,
     "base_stats": {
       "hp": 320,
       "attack": 80,
@@ -169,7 +169,7 @@
     "name": "雷神",
     "description": "掌控雷电的神兽，一怒之下可引发雷暴",
     "types": ["electric", "light"],
-    "level": 50,
+    "level": 56,
     "base_stats": {
       "hp": 270,
       "attack": 86,
@@ -199,7 +199,7 @@
     "name": "地狱炎魔",
     "description": "熔岩地狱的至高统治者，拥有毁灭一切的烈焰",
     "types": ["fire", "dark"],
-    "level": 50,
+    "level": 62,
     "base_stats": {
       "hp": 385,
       "attack": 121,
@@ -229,7 +229,7 @@
     "name": "深渊领主",
     "description": "黑暗深渊的最终统治者，拥有毁灭一切的力量",
     "types": ["dark"],
-    "level": 60,
+    "level": 68,
     "base_stats": {
       "hp": 360,
       "attack": 108,
@@ -260,7 +260,7 @@
     "name": "天空之王",
     "description": "天空之城的至高王者，传说中的神兽",
     "types": ["light", "electric"],
-    "level": 65,
+    "level": 74,
     "base_stats": {
       "hp": 294,
       "attack": 70,

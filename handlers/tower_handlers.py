@@ -9,6 +9,7 @@ from astrbot.api.event import AstrMessageEvent
 
 from ..core import tower
 from ..core.monster import MonsterInstance
+from .auto_battle import MAX_RUNS, parse_runs
 
 if TYPE_CHECKING:
     from ..main import SpiritGamePlugin
@@ -47,10 +48,10 @@ class TowerHandlers:
         boss = f"👹 {info['boss'].get('name', info['boss_id'])} " if info["boss"] else ""
         return f"第 {floor} 层（{boss}Lv.{info['level']}）"
 
-    async def cmd_tower(self, event: AstrMessageEvent, floor_text: str = ""):
+    async def cmd_tower(self, event: AstrMessageEvent, floor_text: str = "", runs_text: str = ""):
         """
-        不填：挑战下一层；填层数：重打已通过的层
-        指令: 精灵爬塔 [层数]
+        不填：挑战下一层；填层数：重打已通过的层；再填次数：自动连打
+        指令: 精灵爬塔 [层数] [次数]
         """
         user_id = event.get_sender_id()
         battles = self.plugin.battle_handlers
@@ -61,37 +62,62 @@ class TowerHandlers:
             return
 
         next_floor = (player.get("tower_floor") or 0) + 1
-        floor_text = (floor_text or "").strip()
+        floor_text, runs_text = (floor_text or "").strip(), (runs_text or "").strip()
         digits = floor_text.removeprefix("第").removesuffix("层")
         floor = next_floor if not floor_text else int(digits) if digits.isdecimal() and len(digits) < 8 else 0
         if not 1 <= floor <= next_floor:
             yield event.plain_result(
                 f"❌ 你现在可以挑战第 1~{next_floor} 层\n"
-                "💡 「精灵爬塔」挑战下一层，「精灵爬塔 层数」重打已通过的层"
+                "💡 「精灵爬塔」挑战下一层，「精灵爬塔 层数」重打已通过的层，「精灵爬塔 层数 次数」自动连打"
+            )
+            return
+        runs = parse_runs(runs_text)
+        if runs_text and not runs:
+            yield event.plain_result(f"❌ 连打次数请填 1~{MAX_RUNS}，如「精灵爬塔 {floor} 5」")
+            return
+        info = tower.floor_info(self.config, floor)
+        if runs and (floor == next_floor or info["boss"]):
+            reason = "还没有通过" if floor == next_floor else "有首领把守"
+            yield event.plain_result(
+                f"❌ 第 {floor} 层{reason}，不能连打\n"
+                f"💡 连打只支持已通过的普通层，这一层请发送「精灵爬塔 {floor}」"
             )
             return
 
-        info = tower.floor_info(self.config, floor)
+        async def begin(team: List[Dict]):
+            return await self._begin(user_id, team, info, replay=floor < next_floor)
+
+        if runs:
+            async for resp in battles.auto.run_many(event, user_id, f"无尽塔第 {floor} 层", runs, begin):
+                yield resp
+            return
+        started = await begin(team)
+        if isinstance(started, str):
+            yield event.plain_result(started)
+            return
+        async for resp in battles.start_battle(event, user_id, *started):
+            yield resp
+
+    async def _begin(self, user_id: str, team: List[Dict], info: Dict, replay: bool):
+        """扣除体力并生成一层的战斗；不能开战时返回原因"""
+        floor = info["floor"]
         cost = self.plugin.tower_stamina_cost * (tower.BOSS_STAMINA if info["boss"] else 1)
         if not await self.pm.consume_stamina(user_id, cost):
-            yield event.plain_result(f"❌ 体力不足！{self.floor_text(floor)}需要 ⚡{cost}，当前 ⚡{player['stamina']}")
-            return
-
+            current, _ = await self.pm.get_stamina(user_id)
+            return f"❌ 体力不足！{self.floor_text(floor)}需要 ⚡{cost}，当前 ⚡{current}"
         battle = await self._create_battle(user_id, team, info)
         if not battle:
             await self.pm.restore_stamina(user_id, cost)
-            yield event.plain_result("❌ 创建战斗失败，体力已退回")
-            return
+            return "❌ 创建战斗失败，体力已退回"
 
-        title = f"🗼 无尽塔 · 第 {floor} 层" + ("（重打）" if floor < next_floor else "")
+        title = f"🗼 无尽塔 · 第 {floor} 层" + ("（重打）" if replay else "")
         if await self.pm.use_charge(user_id, self.pm.BLESSING):
             for m in battle.player_team:
                 for stat in ("attack", "sp_attack"):
                     m[f"_buff_{stat}"] = tower.BLESSING["percent"]
                     m[f"_buff_{stat}_turns"] = tower.BLESSING["turns"]
             title += f"\n💪 力量祝福生效：攻击、特攻提升 {tower.BLESSING['percent']}%（{tower.BLESSING['turns']} 回合）"
-        async for resp in battles.start_battle(event, user_id, battle, title, {"tower_floor": floor}):
-            yield resp
+        return battle, title, {"tower_floor": floor}
 
     async def _create_battle(self, user_id: str, team: List[Dict], info: Dict):
         system, weather = self.plugin.battle_system, tower.roll_weather(self.config)

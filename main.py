@@ -122,7 +122,7 @@ class SpiritGamePlugin(Star):
         self.heal_cost = _safe_int(game_settings.get("heal_cost"), 100, 0, 1000000)
         self.heal_cost_per_level = _safe_int(game_settings.get("heal_cost_per_level"), 5, 0, 100000)
         self.free_heals = _safe_int(game_settings.get("free_heals"), 3, 0, 1000)
-        self.battle_stamina_cost = _safe_int(game_settings.get("battle_stamina_cost"), 5, 0, 1000)
+        self.train_stamina_cost = _safe_int(game_settings.get("train_stamina_cost"), 10, 0, 1000)
         self.tower_stamina_cost = _safe_int(game_settings.get("tower_stamina_cost"), 10, 0, 1000)
 
         # 每日签到奖励设置
@@ -218,7 +218,7 @@ class SpiritGamePlugin(Star):
             "heal_cost": self.heal_cost,
             "heal_cost_per_level": self.heal_cost_per_level,
             "free_heals": self.free_heals,
-            "battle_stamina_cost": self.battle_stamina_cost,
+            "train_stamina_cost": self.train_stamina_cost,
             "tower_stamina_cost": self.tower_stamina_cost,
             "daily_reward_enabled": self.daily_reward_enabled,
             "exp_multiplier": self.exp_multiplier,
@@ -234,6 +234,10 @@ class SpiritGamePlugin(Star):
     async def _guard(
         self, event: AstrMessageEvent, gen: AsyncIterator[Any], allow_in_battle: bool = True
     ) -> AsyncIterator[Any]:
+        if self.battle_handlers.auto.is_busy(event.get_sender_id()):
+            await gen.aclose()
+            yield event.plain_result("⏳ 自动战斗正在进行，请等结果出来后再操作")
+            return
         # 战斗中的队伍数据以战斗为准，此时改动精灵会被战斗结果覆盖
         if not allow_in_battle and self.battle_handlers.has_active_battle(event.get_sender_id()):
             await gen.aclose()
@@ -348,15 +352,15 @@ class SpiritGamePlugin(Star):
     # ==================== 冒险与战斗指令 ====================
 
     @filter.command("精灵战斗")
-    async def cmd_battle(self, event: AstrMessageEvent):
-        """与等级相近的野生精灵战斗"""
-        async for result in self._guard(event, self.battle_handlers.cmd_battle(event)):
+    async def cmd_battle(self, event: AstrMessageEvent, option: str = "", times: str = ""):
+        """训练场：与等级相近的野生精灵战斗，可指定属性，填次数自动连打"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle(event, option, times)):
             yield result
 
     @filter.command("精灵爬塔")
-    async def cmd_tower(self, event: AstrMessageEvent, floor: str = ""):
-        """挑战无尽塔下一层，填层数重打已通过的层"""
-        async for result in self._guard(event, self.tower_handlers.cmd_tower(event, floor)):
+    async def cmd_tower(self, event: AstrMessageEvent, floor: str = "", times: str = ""):
+        """挑战无尽塔下一层，填层数重打已通过的层，再填次数自动连打"""
+        async for result in self._guard(event, self.tower_handlers.cmd_tower(event, floor, times)):
             yield result
 
     @filter.command("精灵切磋")
@@ -374,9 +378,9 @@ class SpiritGamePlugin(Star):
     # ==================== 战斗内操作指令 ====================
 
     @filter.command("精灵技能")
-    async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
-        """战斗中释放对应序号（1~4）的技能"""
-        async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, skill_index)):
+    async def cmd_battle_skill(self, event: AstrMessageEvent, choice: str = ""):
+        """战斗中释放对应序号（1~4）的技能，填「自动」打到战斗结束"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, choice)):
             yield result
 
     @filter.command("精灵捕捉")

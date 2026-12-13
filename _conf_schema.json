@@ -45,11 +45,11 @@
         "default": 3,
         "hint": "每位训练师每天前几次「精灵治疗」不收金币，填 0 表示每次都收费"
       },
-      "battle_stamina_cost": {
-        "description": "快速战斗体力消耗",
+      "train_stamina_cost": {
+        "description": "训练场体力消耗",
         "type": "int",
-        "default": 5,
-        "hint": "使用「精灵战斗」发起一次快速野外战斗消耗的体力"
+        "default": 10,
+        "hint": "使用「精灵战斗」在训练场打一场消耗的体力"
       },
       "tower_stamina_cost": {
         "description": "爬塔体力消耗",

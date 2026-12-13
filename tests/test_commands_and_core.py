@@ -123,7 +123,7 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
             "max_team_size": 5,
             "max_monster_capacity": 80,
             "heal_cost": 50,
-            "battle_stamina_cost": 4,
+            "train_stamina_cost": 4,
         },
         "daily_reward": {
             "enabled": True,

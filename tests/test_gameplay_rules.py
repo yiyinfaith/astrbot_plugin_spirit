@@ -405,7 +405,7 @@ def test_stronger_buff_is_not_overwritten(tmp_path):
 # ==================== 精灵详情 ====================
 
 @pytest.mark.parametrize("query, expected", [
-    ("烈焰龙", ["📖 烈焰龙", "【图鉴资料】", "Lv.30 → 炎魔龙", "无尽塔第 8~59 层", "弱点 水×2"]),
+    ("烈焰龙", ["📖 烈焰龙", "【图鉴资料】", "Lv.30 → 炎魔龙", "无尽塔第 8~53 层", "弱点 水×2"]),
     ("炎魔龙", ["由 烈焰龙 进化而来"]),
     ("全满药水", ["道具 · 全满药水", "售价：💰500", "当前持有：2 个", "精灵道具 全满药水"]),
     ("暗影球", ["道具 · 暗影球", "技能 · 暗影球"]),
@@ -727,12 +727,12 @@ def test_quick_battle_pool_trainer_exp_heal_cost_and_gifts(tmp_path):
                 foe = plugin.battle_handlers.get_active_battle("test:group:1001", "u").enemy_monster
                 level = (await pm.get_team("u"))[0]["level"]
                 low, high = tower.wild_range(plugin.game_config, foe["template_id"])
-                assert low <= foe["level"] <= high and foe["level"] <= level
+                assert low <= foe["level"] <= high and foe["level"] <= level + (3 if level >= 15 else 0)
                 before = await pm.get_player("u")
                 out = text(await run_cmd(plugin.cmd_battle_skill(FakeEvent("u"), 1)))
                 after = await pm.get_player("u")
                 gained = after["exp"] + sum(i * 1000 for i in range(before["level"], after["level"])) - before["exp"]
-                assert gained == foe["level"] * 20 and f"{gained} 训练师经验" in out
+                assert gained == foe["level"] * 20 * 4 and f"{gained} 训练师经验" in out
 
             # 每天先用免费次数，之后收费；没钱时给出提示
             async def hurt_and_heal():

@@ -1,14 +1,16 @@
 """
 AI控制器
 
-负责敌方AI的行动决策，包括：
+负责由程序决定的行动，包括：
 - 普通野怪AI（随机选择）
 - BOSS AI（智能选择克制技能）
+- 玩家的自动战斗（选择预期伤害最高的技能与最合适的替补）
 """
 
 import random
-from typing import List, TYPE_CHECKING
+from typing import Dict, List, TYPE_CHECKING
 
+from .held_items import held_percent
 from .models import ActionType, BattleAction, BattleType
 
 if TYPE_CHECKING:
@@ -110,3 +112,48 @@ class AIController:
                 best_skill = skill_id
 
         return best_skill if best_skill else random.choice(skills)
+
+    # ==================== 玩家自动战斗 ====================
+
+    def _expected_damage(self, battle: "BattleState", attacker: Dict, skill_id: str) -> float:
+        """技能对当前对手的相对预期伤害，只用于比较高低"""
+        from ..formulas import GameFormulas
+
+        skill = self.config.get_item("skills", skill_id) or {}
+        foe, kind = battle.enemy_monster, skill.get("type", "normal")
+        attack, defense = (
+            ("attack", "defense") if skill.get("category") == "physical" else ("sp_attack", "sp_defense")
+        )
+        weather = (self.config.get_item("weathers", battle.weather) or {}).get("effects", {})
+        return (
+            skill.get("power", 0)
+            * attacker["stats"].get(attack, 1) / max(1, foe["stats"].get(defense, 1))
+            * GameFormulas.get_type_effectiveness(kind, foe.get("types", []), self.config.types)
+            * (1.5 if kind in attacker.get("types", []) else 1)
+            * weather.get(kind, {}).get("power_mod", 1)
+            * (1 + held_percent(attacker, "type_boost", kind) / 100)
+            * min(100, skill.get("accuracy", 100)) / 100
+        )
+
+    def pick_player_skill(self, battle: "BattleState") -> str:
+        """预期伤害最高的技能；没有攻击技能时随机"""
+        me = battle.player_monster
+        skills = me.get("skills") or ["struggle"]
+        damage = {s: self._expected_damage(battle, me, s) for s in skills}
+        best = max(skills, key=damage.get)
+        return best if damage[best] > 0 else random.choice(skills)
+
+    def pick_replacement(self, battle: "BattleState") -> Dict:
+        """倒下后换上谁：打得更疼、又不容易被对手属性克制的优先"""
+        from ..formulas import GameFormulas
+
+        def score(m: Dict) -> float:
+            danger = max(
+                (GameFormulas.get_type_effectiveness(t, m.get("types", []), self.config.types)
+                 for t in battle.enemy_monster.get("types", [])),
+                default=1,
+            )
+            hit = max((self._expected_damage(battle, m, s) for s in m.get("skills", [])), default=0)
+            return (hit + 1) * m.get("level", 1) / max(0.25, danger)
+
+        return max((m for _, m in battle.get_player_available_monsters()), key=score)

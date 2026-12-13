@@ -1,4 +1,4 @@
-"""无尽塔规则：每层的等级与首领、野外出现的精灵、胜利后的宝箱与事件。
+"""无尽塔与训练场规则：每层的等级与首领、野外出现的精灵、胜利后的宝箱与事件。
 
 每 10 层由一位首领把守，首领按等级从低到高排列；其余层随机出现该等级的野生精灵，可以捕捉。
 全部首领打完后从头轮换，对手等级继续升高，满级后属性逐层增强，没有尽头。
@@ -18,7 +18,7 @@ EARLY_CURVE = 1.4
 MAX_LEVEL = 100
 LEVEL_PER_FLOOR = 2    # 首领轮换一遍之后，每层提升的等级
 POWER_PER_FLOOR = 0.005  # 满级之后，每层提升的属性比例
-REWARD_MULTIPLIER = 4  # 塔内普通层的经验与金币是野外战斗的几倍
+REWARD_MULTIPLIER = 4  # 塔内普通层的精灵经验、金币、训练师经验是基础值的几倍
 BOSS_STAMINA = 2       # 首领层的体力消耗倍数
 
 # 精灵从多少级开始出现在野外：能进化的幼年形态较早，单独成型的按稀有度
@@ -32,6 +32,11 @@ LATER_BOSS_ITEMS = [("魔力结晶", 5), ("远古符文", 1), ("星辰之沙", 2
 
 COMMON_LOOT = ("治疗药水", "精灵球", "解毒剂", "精灵之尘")
 RARE_LOOT = (("远古符文", 0.35), ("钻石礼包小", 0.2), ("幸运四叶草", 0.05))
+
+# 训练场（精灵战斗）：经验比爬塔多、金币比爬塔少、没有宝箱，另外掉落养成材料
+TRAINING_EXP = 6
+TRAINING_COINS = 2
+TRAINING_LOOT = (("精灵之尘", 0.35, 2), ("魔力结晶", 0.05, 1))  # (道具, 概率, 最多几个)
 
 BLESSING = {"percent": 20, "turns": 5}
 HEAL_PERCENT = 30
@@ -113,21 +118,23 @@ def wild_range(config: "ConfigManager", monster_id: str) -> Optional[Tuple[int, 
     return low, max(low, grown + OUTGROWN_LEVELS) if target and grown else MAX_LEVEL
 
 
-def wild_pool(config: "ConfigManager", level: int, rare_bonus: float = 1.0) -> Dict[str, float]:
-    """某等级下可能遇到的精灵及权重，越稀有越少见"""
+def wild_pool(config: "ConfigManager", level: int, rare_bonus: float = 1.0, type_id: str = "") -> Dict[str, float]:
+    """某等级下可能遇到的精灵及权重，越稀有越少见；指定属性但没有合适的精灵时返回空"""
     pool = {}
     for mid, template in config.monsters.items():
+        if type_id and type_id not in template.get("types", []):
+            continue
         span = wild_range(config, mid)
         if span and span[0] <= level <= span[1]:
             rarity = template.get("rarity", 3)
             weight = template.get("wild_weight") or RARITY_WEIGHTS.get(rarity, 24)
             pool[mid] = weight * (rare_bonus if rarity >= 4 else 1)
-    return pool or {mid: 1 for mid in config.monsters}
+    return pool if pool or type_id else {mid: 1 for mid in config.monsters}
 
 
-def roll_wild(config: "ConfigManager", level: int, rare_bonus: float = 1.0) -> Dict:
+def roll_wild(config: "ConfigManager", level: int, rare_bonus: float = 1.0, type_id: str = "") -> Dict:
     """随机抽取一只野生精灵的模板"""
-    pool = wild_pool(config, level, rare_bonus)
+    pool = wild_pool(config, level, rare_bonus, type_id)
     return config.monsters[random.choices(list(pool), list(pool.values()))[0]]
 
 
@@ -137,6 +144,29 @@ def strengthen(monster: Dict, power: float) -> None:
         return
     monster["stats"] = {k: int(v * power) for k, v in monster["stats"].items()}
     monster["max_hp"] = monster["current_hp"] = int(monster["max_hp"] * power)
+
+
+# ==================== 训练场 ====================
+
+def training_levels(config: "ConfigManager", team: List[Dict], type_id: str = "") -> List[int]:
+    """训练场对手的可能等级：与队伍平均等级相近，低等级时不会更强；指定属性时只留能遇到的等级"""
+    levels = [m.get("level", 1) for m in team if m.get("current_hp", 0) > 0] or [m.get("level", 1) for m in team]
+    average = sum(levels) // max(1, len(levels))
+    span = range(max(1, average - 3), min(MAX_LEVEL, average + (0 if average < 15 else 3)) + 1)
+    return [lv for lv in span if not type_id or wild_pool(config, lv, type_id=type_id)]
+
+
+def type_levels(config: "ConfigManager", type_id: str) -> Optional[Tuple[int, int]]:
+    """某属性的精灵在野外出现的等级范围"""
+    spans = [wild_range(config, mid) for mid, t in config.monsters.items() if type_id in t.get("types", [])]
+    spans = [s for s in spans if s]
+    return (min(s[0] for s in spans), max(s[1] for s in spans)) if spans else None
+
+
+def roll_training_loot(config: "ConfigManager") -> List[Tuple[str, int]]:
+    """训练场胜利后的养成材料"""
+    return [(item_id, random.randint(1, most)) for item_id, chance, most in TRAINING_LOOT
+            if config.get_item("items", item_id) and random.random() < chance]
 
 
 # ==================== 奖励 ====================

@@ -5,7 +5,7 @@
 """
 
 import random
-from typing import Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Dict, List, Optional, Tuple, TYPE_CHECKING
 
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
@@ -16,6 +16,7 @@ from ..core.battle.constants import TRAINER_EXP_PER_LEVEL
 from ..core.forward import KEEP_INLINE
 from ..core.formulas import GameFormulas
 from ..core.message_tracker import MessageType, get_message_tracker
+from .auto_battle import MAX_RUNS, AutoBattle, parse_runs
 
 if TYPE_CHECKING:
     from ..core.battle.models import BattleState
@@ -36,6 +37,7 @@ class BattleHandlers:
 
         # 活跃战斗 {unified_msg_origin:user_id: BattleState} - 用户级别隔离
         self._active_battles: Dict[str, "BattleState"] = {}
+        self.auto = AutoBattle(self)
 
     def _get_imports(self):
         """延迟导入"""
@@ -103,7 +105,7 @@ class BattleHandlers:
             logger.debug(f"OneBot 发送消息失败: {e}")
             return None
 
-    async def _recall_battle_message(self, event: AstrMessageEvent, user_id: str) -> bool:
+    async def recall_battle_message(self, event: AstrMessageEvent, user_id: str) -> bool:
         """撤回战斗消息（战斗结束时调用）"""
         return await get_message_tracker().recall_if_exists(user_id, MessageType.BATTLE, event)
 
@@ -122,7 +124,7 @@ class BattleHandlers:
     def has_active_battle(self, user_id: str) -> bool:
         """玩家在任意会话中是否有进行中的战斗"""
         suffix = f":{user_id}"
-        return self.plugin.pvp_handlers.get_match(user_id) is not None or any(
+        return self.auto.is_busy(user_id) or self.plugin.pvp_handlers.get_match(user_id) is not None or any(
             k.endswith(suffix) and b.is_active for k, b in self._active_battles.items()
         )
 
@@ -144,8 +146,9 @@ class BattleHandlers:
         catch = f"「{prefix}精灵捕捉 [球名]」捕捉 | " if battle.can_catch else ""
         return (
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"发送「{prefix}精灵技能 <1~4>」放技能 | 「{prefix}精灵道具 [物品名]」用道具\n"
-            f"发送{catch}「{prefix}精灵切换 [序号]」换宠 | 「{prefix}精灵退出」退出战斗"
+            f"发送「{prefix}精灵技能 <1~4>」放技能 | 「{prefix}精灵技能 自动」自动打完\n"
+            f"发送「{prefix}精灵道具 [物品名]」用道具 | 「{prefix}精灵切换 [序号]」换宠\n"
+            f"发送{catch}「{prefix}精灵退出」退出战斗"
         )
 
     async def _require_active_battle(
@@ -202,15 +205,25 @@ class BattleHandlers:
             return None, event.plain_result("❌ 队伍中没有可战斗的精灵！\n发送「精灵治疗」恢复精灵")
         return team, None
 
-    async def cmd_battle(self, event: AstrMessageEvent):
+    async def cmd_battle(self, event: AstrMessageEvent, *options: str):
         """
-        快速野外战斗
-        指令: 精灵战斗
+        训练场：对手与队伍等级相近，经验多于爬塔；可指定属性，填次数则自动连打
+        指令: 精灵战斗 [属性] [次数]
         """
-        MonsterInstance, _, _, _, _ = self._get_imports()
         user_id = event.get_sender_id()
-        player = await self.pm.get_player(user_id)
-        team, reply = await self.ready_team(event, player)
+        type_id, runs = "", 0
+        for option in filter(None, (str(o or "").strip() for o in options)):
+            found, count = self._find_type(option), parse_runs(option)
+            if not found and not count:
+                names = "、".join(t.get("name", tid) for tid, t in self.config.types.items())
+                yield event.plain_result(
+                    f"❌ 用法：精灵战斗 [属性] [次数]，如「精灵战斗 火」「精灵战斗 火 5」\n"
+                    f"属性：{names}\n次数：1~{MAX_RUNS}，自动连打"
+                )
+                return
+            type_id, runs = found or type_id, count or runs
+
+        team, reply = await self.ready_team(event, await self.pm.get_player(user_id))
         if reply:
             yield reply
             return
@@ -218,25 +231,46 @@ class BattleHandlers:
             yield event.plain_result("❌ 没有配置精灵数据")
             return
 
-        stamina_cost = self.plugin.battle_stamina_cost
-        if not await self.pm.consume_stamina(user_id, stamina_cost):
-            yield event.plain_result(
-                f"❌ 体力不足！\n"
-                f"当前体力: {player['stamina']}/{player['max_stamina']}\n"
-                f"快速战斗需要 {stamina_cost} 体力"
-            )
-            return
+        async def begin(team: List[Dict]):
+            return await self._begin_training(user_id, team, type_id)
 
-        # 对手与队伍平均等级相近，低等级时不会遇到更强的对手
-        levels = [m.get("level", 1) for m in team if m.get("current_hp", 0) > 0]
-        avg_level = sum(levels) // len(levels)
-        wild_level = max(1, avg_level + (random.randint(-3, 0) if avg_level < 15 else random.randint(-3, 3)))
-        wild_level = min(tower.MAX_LEVEL, wild_level)
-        template = tower.roll_wild(self.config, wild_level, await self.pm.get_rare_multiplier(user_id))
-        wild = MonsterInstance.from_template(template=template, level=wild_level, config_manager=self.config)
-        battle = self.battle_system.create_wild_battle(user_id, team, wild.to_dict())
-        async for resp in self.start_battle(event, user_id, battle, "⚔️ 战斗开始！"):
+        if runs:
+            title = "训练场" + (f"（{self._type_name(type_id)}）" if type_id else "")
+            async for resp in self.auto.run_many(event, user_id, title, runs, begin):
+                yield resp
+            return
+        started = await begin(team)
+        if isinstance(started, str):
+            yield event.plain_result(started)
+            return
+        async for resp in self.start_battle(event, user_id, *started):
             yield resp
+
+    async def _begin_training(self, user_id: str, team: List[Dict], type_id: str):
+        """扣除体力并生成一场训练战斗；不能开战时返回原因"""
+        MonsterInstance, _, _, _, _ = self._get_imports()
+        levels = tower.training_levels(self.config, team, type_id)
+        if not levels:
+            span = tower.type_levels(self.config, type_id)
+            where = f"它们出现在 Lv.{span[0]}~{span[1]}" if span else "野外没有这种精灵"
+            return f"❌ 以队伍现在的等级遇不到 {self._type_name(type_id)} 属性的精灵，{where}"
+        cost = self.plugin.train_stamina_cost
+        if not await self.pm.consume_stamina(user_id, cost):
+            current, _ = await self.pm.get_stamina(user_id)
+            return f"❌ 体力不足！训练一场需要 ⚡{cost}，当前 ⚡{current}"
+        level = random.choice(levels)
+        template = tower.roll_wild(self.config, level, await self.pm.get_rare_multiplier(user_id), type_id)
+        wild = MonsterInstance.from_template(template=template, level=level, config_manager=self.config)
+        return self.battle_system.create_wild_battle(user_id, team, wild.to_dict()), "⚔️ 训练场 · 战斗开始！", {}
+
+    def _type_name(self, type_id: str) -> str:
+        t = self.config.types.get(type_id) or {}
+        return f"{t.get('icon', '')}{t.get('name', type_id)}"
+
+    def _find_type(self, text: str) -> str:
+        """按名称查找属性，如「火」「火属性」「fire」"""
+        text = text.removesuffix("属性").removesuffix("系")
+        return next((tid for tid, t in self.config.types.items() if text in (tid, t.get("name"), t.get("icon"))), "")
 
     def panel(self, event: AstrMessageEvent, text: str):
         """战斗操作面板：每回合都要看，始终直接展示，不转合并转发"""
@@ -246,15 +280,22 @@ class BattleHandlers:
 
     async def start_battle(self, event: AstrMessageEvent, user_id: str, battle, title: str, state_data: dict = None):
         """登记一场新战斗并发送开战面板；state_data 随战斗保存，无尽塔用它记录层数"""
+        await self.prepare(user_id, battle)
+        await self.register(event, user_id, battle, state_data)
+        async for resp in self.send_battle_start(event, battle, title):
+            yield resp
+
+    async def prepare(self, user_id: str, battle) -> None:
+        """开战前的准备：带上幸运加成；队首已倒下时由第一只存活的精灵出战"""
         battle.luck = await self.pm.get_luck(user_id)
-        # 如果队首已倒下，自动切换到第一只存活精灵
         battle.player_active_index = next(
             (i for i, m in enumerate(battle.player_team) if m.get("current_hp", 0) > 0), 0
         )
+
+    async def register(self, event: AstrMessageEvent, user_id: str, battle, state_data: dict = None) -> None:
+        """登记为进行中的战斗，等待玩家操作"""
         await self.plugin.db.async_set_game_state(user_id, "battling", state_data or {})
         self.set_active_battle(event.unified_msg_origin, battle, user_id)
-        async for resp in self.send_battle_start(event, battle, title):
-            yield resp
 
     async def send_battle_start(self, event: AstrMessageEvent, battle, title: str):
         """发送开战面板"""
@@ -271,20 +312,30 @@ class BattleHandlers:
 
     # ==================== 正式战斗指令 ====================
 
-    async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
+    async def cmd_battle_skill(self, event: AstrMessageEvent, choice: str = ""):
         """
-        释放精灵技能
-        指令: 精灵技能 <1~4>
+        释放精灵技能；填「自动」由程序出招，直到战斗结束
+        指令: 精灵技能 <1~4|自动>
         """
+        choice = str(choice or "").strip()
+        auto = choice == "自动"
+        skill_index = int(choice) if choice.isdecimal() and len(choice) < 4 else 0
         match = self.plugin.pvp_handlers.get_match(event.get_sender_id())
+        if match and auto:
+            yield event.plain_result("❌ 切磋中不能自动战斗，请发送「精灵技能 <1~4>」")
+            return
         if match:
             yield await self.plugin.pvp_handlers.act_skill(event, match, event.get_sender_id(), skill_index)
             return
 
         _, _, BattleAction, ActionType, _ = self._get_imports()
-        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event, allow_fainted=auto)
         if err:
             yield event.plain_result(err)
+            return
+        if auto:
+            async for resp in self.auto.finish(event, user_id, umo, battle, state_data):
+                yield resp
             return
 
         player_monster = battle.player_monster
@@ -296,7 +347,7 @@ class BattleHandlers:
         if skill_index < 1 or skill_index > len(skills):
             skill_menu = self.battle_system.get_skill_menu_text(battle)
             yield event.plain_result(
-                f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵技能 1）\n\n{skill_menu}"
+                f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵技能 1），或发送「精灵技能 自动」\n\n{skill_menu}"
             )
             return
 
@@ -554,7 +605,7 @@ class BattleHandlers:
             return
         self.clear_player_battles(user_id)
         await self.plugin.db.async_clear_game_state(user_id)
-        await self._recall_battle_message(event, user_id)
+        await self.recall_battle_message(event, user_id)
         floor = (state_data or {}).get("tower_floor")
         yield event.plain_result("🏃 已退出当前战斗" + (f"，第 {floor} 层挑战结束" if floor else ""))
 
@@ -566,15 +617,12 @@ class BattleHandlers:
         turn_messages = "\n".join(turn_result.messages)
 
         if turn_result.battle_ended:
-            async for resp in self._handle_battle_end_with_state(
-                event, user_id, umo, battle, turn_result, turn_messages, state_data
-            ):
-                yield resp
+            lines = await self.settle(user_id, umo, battle, turn_result, state_data)
+            await self.recall_battle_message(event, user_id)
+            yield event.plain_result(f"{turn_messages}\n\n" + "\n".join(lines))
             return
 
-        # 战斗继续 - 保存精灵状态
-        for m_data in battle.player_team:
-            await self.pm.update_monster_from_dict(m_data.get("instance_id", ""), m_data)
+        await self.save_team(battle)
 
         # 检查是否需要换精灵
         if turn_result.player_monster_fainted:
@@ -598,17 +646,17 @@ class BattleHandlers:
         if message_id is None:
             yield self.panel(event, battle_status_text)
 
-    async def _handle_battle_end_with_state(
-        self, event, user_id, umo, battle, turn_result, turn_messages, state_data
-    ):
-        """处理战斗结束"""
+    async def save_team(self, battle) -> None:
+        """把战斗中的血量与状态写回存档"""
+        for m_data in battle.player_team:
+            await self.pm.update_monster_from_dict(m_data.get("instance_id", ""), m_data)
+
+    async def settle(self, user_id: str, umo: str, battle, turn_result, state_data: dict) -> List[str]:
+        """战斗结束：清除战斗状态、保存队伍并发放奖励，返回结果文本"""
         self.clear_active_battle(umo, user_id)
         await self.plugin.db.async_clear_game_state(user_id)
         floor = (state_data or {}).get("tower_floor", 0)
-
-        # 同步队伍血量与状态
-        for m_data in battle.player_team:
-            await self.pm.update_monster_from_dict(m_data.get("instance_id", ""), m_data)
+        await self.save_team(battle)
 
         if turn_result.winner == "catch":
             lines = await self._settle_catch(user_id, turn_result.caught_monster)
@@ -617,22 +665,24 @@ class BattleHandlers:
         else:
             await self.pm.record_battle(user_id, is_win=False)
             lines = [f"💀 第 {floor} 层挑战失败..." if floor else "💀 战斗失败...", "发送「精灵治疗」恢复精灵"]
-            good = self._effective_types(battle.enemy_team[0].get("types", [])) if floor else ""
-            if good:
-                lines.append(f"💡 对手害怕 {good} 属性的技能，换上对应的精灵，或先重打低层练级")
+            if floor:
+                lines.append(self._training_hint(battle))
         if floor and turn_result.winner in ("catch", "player"):
             lines += await self.plugin.tower_handlers.settle(user_id, floor)
+        return lines
 
-        await self._recall_battle_message(event, user_id)
-        yield event.plain_result(f"{turn_messages}\n\n" + "\n".join(lines))
-
-    def _effective_types(self, enemy_types: list) -> str:
-        """对这些属性效果拔群的属性名称"""
-        types = self.config.types
-        return "、".join(
-            f"{t.get('icon', '')}{t.get('name', tid)}" for tid, t in types.items()
-            if GameFormulas.get_type_effectiveness(tid, enemy_types, types) > 1
-        )
+    def _training_hint(self, battle) -> str:
+        """爬塔失败后的建议：去训练场抓克制对手的精灵，或先练级"""
+        types, foe = self.config.types, battle.enemy_team[0].get("types", [])
+        power = {t: GameFormulas.get_type_effectiveness(t, foe, types) for t in types}
+        good = sorted((t for t in types if power[t] > 1), key=lambda t: -power[t])  # 最有效的排在前面
+        if not good:
+            return "💡 发送「精灵战斗」练级后再来"
+        hint = f"💡 对手害怕 {'、'.join(map(self._type_name, good))} 属性的技能，"
+        meet = next((t for t in good if tower.training_levels(self.config, battle.player_team, t)), "")
+        if not meet:
+            return hint + "先发送「精灵战斗」练级，再去抓对应的精灵"
+        return hint + f"发送「精灵战斗 {types[meet].get('name', meet)}」可以遇到并捕捉，也能练级"
 
     async def _settle_catch(self, user_id: str, caught: dict) -> list:
         """收下捕捉到的精灵，返回结果文本"""
@@ -653,13 +703,16 @@ class BattleHandlers:
     async def _settle_win(self, user_id: str, battle, floor: int) -> list:
         """发放战胜奖励，返回结果文本"""
         is_boss = bool(battle.boss_id)
-        times = tower.REWARD_MULTIPLIER if floor and not is_boss else 1
-        exp_rate = times * self.plugin.exp_multiplier * await self.pm.get_buff_multiplier(user_id, "exp_rate")
-        coin_rate = times * self.plugin.coin_multiplier * await self.pm.get_buff_multiplier(user_id, "coin_rate")
-        exp_gained = int(battle.exp_gained * exp_rate)
-        coins_gained = int(battle.coins_gained * coin_rate)
+        exp_times = coin_times = trainer_times = 1 if is_boss else tower.REWARD_MULTIPLIER
+        if not floor:
+            exp_times, coin_times = tower.TRAINING_EXP, tower.TRAINING_COINS
+        exp_rate = self.plugin.exp_multiplier * await self.pm.get_buff_multiplier(user_id, "exp_rate")
+        coin_rate = self.plugin.coin_multiplier * await self.pm.get_buff_multiplier(user_id, "coin_rate")
+        exp_gained = int(battle.exp_gained * exp_times * exp_rate)
+        coins_gained = int(battle.coins_gained * coin_times * coin_rate)
         # 训练师经验：按对手等级获得
-        trainer_exp = int(sum(e.get("level", 1) for e in battle.enemy_team) * TRAINER_EXP_PER_LEVEL * exp_rate)
+        foe_levels = sum(e.get("level", 1) for e in battle.enemy_team)
+        trainer_exp = int(foe_levels * TRAINER_EXP_PER_LEVEL * trainer_times * exp_rate)
         trainer = await self.pm.add_exp(user_id, trainer_exp)
         extra = [trainer["text"]] if trainer.get("leveled_up") else []
 
@@ -686,9 +739,15 @@ class BattleHandlers:
                     await self.pm.add_item(user_id, drop["item_id"], drop["amount"])
                     extra.append(f"📦 掉落 {item['name']} x{drop['amount']}")
 
+        if not floor:
+            for item_id, amount in tower.roll_training_loot(self.config):
+                await self.pm.add_item(user_id, item_id, amount)
+                extra.append(f"📦 掉落 {self.config.get_item('items', item_id).get('name', item_id)} x{amount}")
+
+        battle.exp_gained = exp_gained
         await self.pm.add_currency(user_id, coins=coins_gained)
         await self.pm.record_battle(user_id, is_win=True)
-        level_ups = await self.grant_monster_exp(await self.pm.get_team(user_id), exp_gained)
+        level_ups, battle.notes = await self.grant_monster_exp(await self.pm.get_team(user_id), exp_gained)
         return [
             "🏆 战斗胜利！",
             "━━━━━━━━━━━━━━━━━━━━",
@@ -696,19 +755,20 @@ class BattleHandlers:
             f"获得 💰{coins_gained} 金币",
             *extra,
             *level_ups,
+            *battle.notes,
         ]
 
-    async def grant_monster_exp(self, team: list, total_exp: int) -> list:
-        """把经验平分给队伍中的精灵（含倒下的）并存档，返回升级提示"""
+    async def grant_monster_exp(self, team: list, total_exp: int) -> Tuple[List[str], List[str]]:
+        """把经验平分给队伍中的精灵（含倒下的）并存档，返回 (升级提示, 新技能与进化提示)"""
         MonsterInstance, _, _, _, _ = self._get_imports()
-        messages = []
+        level_ups, notes = [], []
         for m_data in team:
             monster = MonsterInstance.from_dict(m_data, self.config)
             result = monster.add_exp(total_exp // len(team), self.config)
             if result["leveled_up"]:
-                messages.append(f"🎉 {monster.get_display_name()} 升到了 Lv.{monster.level}！")
-                messages.extend(monster.describe_new_skills(result, self.config))
+                level_ups.append(f"🎉 {monster.get_display_name()} 升到了 Lv.{monster.level}！")
+                notes.extend(monster.describe_new_skills(result, self.config))
                 if result["can_evolve"]:
-                    messages.append(f"✨ {monster.get_display_name()} 可以进化了！发送「精灵进化」查看")
+                    notes.append(f"✨ {monster.get_display_name()} 可以进化了！发送「精灵进化」查看")
             await self.pm.update_monster(monster)
-        return messages
+        return level_ups, notes
