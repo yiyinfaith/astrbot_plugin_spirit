@@ -276,7 +276,6 @@ class ExploreHandlers:
         CellType, EventType = self._get_imports()
 
         user_id = event.get_sender_id()
-        umo = event.unified_msg_origin
 
         player = await self.pm.get_player(user_id)
         if not player:
@@ -284,10 +283,10 @@ class ExploreHandlers:
             return
 
         # 检查是否在战斗中
-        if self.battle_handlers and self.battle_handlers.get_active_battle(umo, user_id):
+        if self.battle_handlers.has_active_battle(user_id):
             yield event.plain_result(
                 "⚔️ 你正在战斗中！\n"
-                "请先完成战斗"
+                "请先完成战斗，或发送「精灵退出」"
             )
             return
 
@@ -358,12 +357,13 @@ class ExploreHandlers:
             )
             return
 
-        # 如果有旧地图，先结算
-        if active_map:
-            self.wm.complete_exploration(user_id)
-
         # 消耗体力
-        await self.pm.consume_stamina(user_id, stamina_cost)
+        if not await self.pm.consume_stamina(user_id, stamina_cost):
+            yield event.plain_result("❌ 体力不足！")
+            return
+
+        if active_map:
+            yield event.plain_result(await self._settle_exploration(user_id))
         # 生成地图
         exp_map = self.wm.generate_map(
             region_id=region_id,
@@ -420,6 +420,11 @@ class ExploreHandlers:
         if not exp_map:
             await self.plugin.db.async_clear_game_state(user_id)
             yield event.plain_result("❌ 探索已结束，地图数据丢失，请重新发送「精灵探索」")
+            return
+
+        # 全队倒下时不能继续前进，避免带着倒下的精灵遇敌
+        if not await self.pm.has_available_monster(user_id):
+            yield event.plain_result("💀 队伍中没有可战斗的精灵，请先发送「精灵治疗」，或发送「精灵退出」离开地图")
             return
 
         coord = self.wm.parse_coordinate(action, exp_map)
@@ -485,16 +490,10 @@ class ExploreHandlers:
         
         # 处理事件效果
         if result.event_type == EventType.HEAL:
-            await self.pm.heal_team(user_id)
+            await self.pm.change_team_hp(user_id, result.event_data.get("heal_percent", 30))
         elif result.event_type == EventType.TRAP:
-            # 简化处理：队伍受到伤害
-            team = await self.pm.get_team(user_id)
-            for m_data in team:
-                if m_data.get("current_hp", 0) > 0:
-                    damage = int(m_data["max_hp"] * 0.15)
-                    m_data["current_hp"] = max(1, m_data["current_hp"] - damage)
-                    await self.pm.update_monster_from_dict(m_data["instance_id"], m_data)
-        
+            await self.pm.change_team_hp(user_id, -result.event_data.get("damage_percent", 15))
+
         # 显示更新后的地图（图片）
         exp_map = self.wm.get_active_map(user_id)
         if exp_map:
@@ -533,10 +532,9 @@ class ExploreHandlers:
         指令: 精灵退出
         """
         user_id = event.get_sender_id()
-        umo = event.unified_msg_origin
         state, state_data = await self.plugin.db.async_get_game_state(user_id)
 
-        if state == "battling" or self.battle_handlers.get_active_battle(umo, user_id):
+        if state == "battling" or self.battle_handlers.has_active_battle(user_id):
             async for result in self.battle_handlers.exit_battle(event, user_id, state_data):
                 yield result
             return
@@ -552,10 +550,12 @@ class ExploreHandlers:
             yield event.plain_result("🏃 已退出探索")
             return
 
+        yield event.plain_result(await self._settle_exploration(user_id))
+
+    async def _settle_exploration(self, user_id: str) -> str:
+        """结算当前探索并发放奖励，返回结算文本"""
         result = self.wm.complete_exploration(user_id)
         rewards = result.get("rewards", {})
-        if rewards.get("coins", 0) > 0:
-            await self.pm.add_currency(user_id, coins=rewards["coins"])
-        if rewards.get("exp", 0) > 0:
-            await self.pm.add_exp(user_id, rewards["exp"])
-        yield event.plain_result(result["message"])
+        await self.pm.add_currency(user_id, coins=rewards.get("coins", 0))
+        await self.pm.add_exp(user_id, rewards.get("exp", 0))
+        return result["message"]

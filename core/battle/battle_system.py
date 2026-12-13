@@ -34,7 +34,8 @@ from .constants import (
     DEFAULT_BASE_EXP,
 )
 from .damage_calculator import DamageCalculator
-from .effect_processor import EffectProcessor
+from .effect_processor import EffectProcessor, targets_self
+from .item_effects import BATTLE_BUFF_STATS, apply_medicine, clear_field_effects
 from .status_handler import StatusHandler
 from .weather_system import WeatherSystem
 from .ai_controller import AIController
@@ -244,6 +245,13 @@ class BattleSystem:
         Returns:
             回合结果
         """
+        # 出战精灵已倒下：替补上场不消耗回合，敌方不行动
+        active = battle.player_monster
+        if active and active.get("current_hp", 0) <= 0 and player_action.action_type == ActionType.SWITCH:
+            result = TurnResult(turn_number=battle.turn_count, weather=battle.weather)
+            result.messages.extend(self._execute_switch(battle, player_action, True)["messages"])
+            return result
+
         battle.turn_count += 1
         result = TurnResult(turn_number=battle.turn_count, weather=battle.weather)
 
@@ -309,8 +317,8 @@ class BattleSystem:
         if self.auto_win:
             return (player_action, enemy_action, True)
 
-        # 换精灵永远优先
-        if player_action.action_type == ActionType.SWITCH:
+        # 换精灵和使用道具永远优先
+        if player_action.action_type in (ActionType.SWITCH, ActionType.ITEM):
             return (player_action, enemy_action, True)
         if enemy_action.action_type == ActionType.SWITCH:
             return (enemy_action, player_action, False)
@@ -390,7 +398,8 @@ class BattleSystem:
         attacker = battle.player_monster if is_player else battle.enemy_monster
         defender = battle.enemy_monster if is_player else battle.player_monster
 
-        if not attacker or not defender:
+        # 先手方已将其击倒时，不再行动
+        if not attacker or not defender or attacker.get("current_hp", 0) <= 0:
             result["success"] = False
             return result
 
@@ -426,9 +435,16 @@ class BattleSystem:
         skill_name = skill.get("name", action.skill_id)
         result["messages"].append(f"{attacker_name} 使用了 {skill_name}！")
 
-        # 命中判定（调试自动胜利时必中）
+        effects = skill.get("effects") or []
+        hits_enemy = skill.get("power", 0) > 0 or any(not targets_self(e) for e in effects)
+
+        if hits_enemy and defender.get("_protected") and not (is_player and self.auto_win):
+            result["messages"].append(f"{defender_name} 守护住了自己！")
+            return result
+
+        # 命中判定（调试自动胜利时必中；只对自己生效的技能不受命中影响）
         accuracy = skill.get("accuracy", 100)
-        if not (is_player and self.auto_win) and not self.damage_calculator.check_hit(battle, is_player, accuracy):
+        if hits_enemy and not (is_player and self.auto_win) and not self.damage_calculator.check_hit(battle, is_player, accuracy):
             result["messages"].append("但是没有命中！")
             result["is_missed"] = True
             return result
@@ -498,9 +514,8 @@ class BattleSystem:
                 result["target_fainted"] = True
 
         # 处理技能效果
-        effects = skill.get("effects", [])
         effect_messages = self.effect_processor.process_skill_effects(
-            battle, attacker, defender, effects, is_player
+            battle, attacker, defender, effects, is_player, damage=result["damage"]
         )
         result["messages"].extend(effect_messages)
 
@@ -546,6 +561,8 @@ class BattleSystem:
         old_name = old_monster.get("nickname") or old_monster.get("name", "???") if old_monster else "???"
         new_name = new_monster.get("nickname") or new_monster.get("name", "???")
 
+        if old_monster:
+            clear_field_effects(old_monster)
         if is_player:
             battle.player_active_index = switch_index
             battle.reset_player_stat_stages()
@@ -553,7 +570,8 @@ class BattleSystem:
             battle.enemy_active_index = switch_index
             battle.reset_enemy_stat_stages()
 
-        result["messages"].append(f"{old_name} 退下了！")
+        if old_monster and old_monster.get("current_hp", 0) > 0:
+            result["messages"].append(f"{old_name} 退下了！")
         result["messages"].append(f"去吧，{new_name}！")
 
         return result
@@ -581,43 +599,66 @@ class BattleSystem:
             return result
 
         target_name = target_monster.get("nickname") or target_monster.get("name", "???")
-        item_type = item.get("type", "")
 
         result["messages"].append(f"使用了 {item_name}！")
 
-        # 治疗道具
-        if item_type == "heal":
-            effect = item.get("effect", {})
-            max_hp = target_monster.get("max_hp") or target_monster.get("stats", {}).get("hp", 100)
-            old_hp = target_monster.get("current_hp", 0)
-            if effect.get("full_heal") or effect.get("heal_percent") == 100:
-                target_monster["current_hp"] = max_hp
-            elif effect.get("heal_percent"):
-                heal_amount = max(1, int(max_hp * effect["heal_percent"] / 100))
-                target_monster["current_hp"] = min(max_hp, old_hp + heal_amount)
-            else:
-                heal_amount = effect.get("heal_hp", item.get("heal_amount", 50))
-                target_monster["current_hp"] = min(max_hp, old_hp + heal_amount)
-            actual_heal = target_monster["current_hp"] - old_hp
-            result["messages"].append(f"{target_name} 恢复了 {actual_heal} HP！")
+        effect = item.get("effect") or {}
 
-        # 状态恢复道具
-        elif item_type == "cure_status":
-            if target_monster.get("status"):
-                target_monster["status"] = None
-                target_monster["status_turns"] = 0
-                result["messages"].append(f"{target_name} 的异常状态解除了！")
-            else:
-                result["messages"].append(f"{target_name} 没有异常状态。")
+        # 战斗强化剂：本场战斗内持续有效，重复使用不叠加
+        if effect.get("battle_buff"):
+            percent = effect.get("buff_percent", 0)
+            for stat in BATTLE_BUFF_STATS.get(effect["battle_buff"], []):
+                key = f"_item_buff_{stat}"
+                target_monster[key] = max(target_monster.get(key, 0), percent)
+            result["messages"].append(f"{target_name} 的能力提升了 {percent}%！（本场战斗有效）")
+            return result
 
-        # 全恢复道具
-        elif item_type == "full_restore":
-            target_monster["current_hp"] = target_monster["max_hp"]
-            target_monster["status"] = None
-            target_monster["status_turns"] = 0
-            result["messages"].append(f"{target_name} 完全恢复了！")
-
+        result["messages"].extend(apply_medicine(target_monster, item))
         return result
+
+    def get_catch_hp_modifier(self, enemy_monster: Dict) -> float:
+        """目标血量对捕捉率的修正：血量越低越容易捕捉"""
+        hp_config = (self.config.catch_config or {}).get("hp_modifier", {})
+        hp_min = hp_config.get("min_multiplier", 0.0)
+        hp_max = hp_config.get("max_multiplier", 1.0)
+        hp_percent = enemy_monster.get("current_hp", 0) / max(1, enemy_monster.get("max_hp", 1))
+        return hp_max - (hp_max - hp_min) * max(0.01, min(1.0, hp_percent))
+
+    def get_ball_rate(self, battle: BattleState, ball_id: str) -> float:
+        """精灵球在当前战斗中的实际倍率（含速度球、重量球等特殊条件）"""
+        ball = self.config.get_item("items", ball_id) or {}
+        effect = ball.get("effect") or {}
+        multipliers = (self.config.catch_config or {}).get("ball_multipliers", {})
+        rate = multipliers.get(ball_id, effect.get("capture_rate", 1.0))
+        enemy = battle.enemy_monster or {}
+
+        if effect.get("condition") == "early_battle" and battle.turn_count > 3:
+            rate = 1.0
+        if effect.get("bonus_per_level"):
+            rate = min(3.0, rate + effect["bonus_per_level"] * enemy.get("level", 1))
+        if effect.get("legendary_bonus") and enemy.get("rarity", 3) >= 5:
+            rate *= effect["legendary_bonus"]
+        if effect.get("element_bonus") and effect["element_bonus"] not in enemy.get("types", []):
+            rate = 1.0
+        return rate
+
+    def get_catch_chance(self, battle: BattleState, ball_id: str, buff_multiplier: float = 1.0) -> float:
+        """计算最终捕捉率"""
+        catch_config = self.config.catch_config or {}
+        enemy = battle.enemy_monster or {}
+        base_rate = catch_config.get("rarity_catch_rates", {}).get(str(enemy.get("rarity", 3)), 0.5)
+        chance = (
+            base_rate
+            * self.get_catch_hp_modifier(enemy)
+            * self.get_ball_rate(battle, ball_id)
+            * self.catch_rate_multiplier
+            * buff_multiplier
+        )
+        # 同时兼容顶层 min_catch_rate/max_catch_rate 与嵌套 catch_rate_cap
+        cap = catch_config.get("catch_rate_cap", {})
+        min_rate = catch_config.get("min_catch_rate", cap.get("min", 0.05))
+        max_rate = catch_config.get("max_catch_rate", cap.get("max", 0.95))
+        return max(min_rate, min(max_rate, chance))
 
     async def _process_catch(self, battle: BattleState, action: BattleAction) -> Dict:
         """处理捕捉行动"""
@@ -644,48 +685,20 @@ class BattleSystem:
                 return {"success": False, "message": f"❌ 你没有 {ball_id}！"}
             await self.player_manager.use_item(battle.player_id, ball_id, 1)
 
-        # 获取捕捉配置
-        catch_config = self.config.catch_config or {}
-        rarity_rates = catch_config.get("rarity_catch_rates", {})
-        ball_multipliers = catch_config.get("ball_multipliers", {})
-        rate_cap = catch_config.get("catch_rate_cap", {})
-        hp_config = catch_config.get("hp_modifier", {"min_multiplier": 0.0, "max_multiplier": 1.0})
-
-        # 获取精灵稀有度
-        monster_rarity = enemy_monster.get("rarity", 3)
-        
-        # 1. 基础捕捉率
-        base_catch_rate = rarity_rates.get(str(monster_rarity), 0.5)
-        
-        # 2. 血量修正
-        hp_min = hp_config.get("min_multiplier", 0.0)
-        hp_max = hp_config.get("max_multiplier", 1.0)
-        
-        current_hp = enemy_monster.get("current_hp", enemy_monster.get("hp", 100))
-        max_hp = enemy_monster.get("stats", {}).get("hp", enemy_monster.get("hp", 100))
-        hp_percent = max(0.01, current_hp / max_hp) if max_hp > 0 else 1.0
-        hp_modifier = hp_max - (hp_max - hp_min) * hp_percent
-        
-        # 3. 精灵球加成
-        ball_bonus = ball_multipliers.get(ball_id, ball_config.get("effect", {}).get("capture_rate", 1.0))
-        
-        # 4. 计算最终捕捉率（叠加全局捕捉倍率配置）
-        catch_chance = base_catch_rate * hp_modifier * ball_bonus * self.catch_rate_multiplier
-
-        # 5. 应用玩家buff
+        # 玩家增益
         buff_multiplier = 1.0
         buff_msg = ""
         if self.player_manager and battle.player_id:
             buff_multiplier = await self.player_manager.get_buff_multiplier(battle.player_id, "catch_rate")
             if buff_multiplier > 1.0:
                 buff_msg = f" (🍀+{int((buff_multiplier-1)*100)}%)"
-        
-        catch_chance = catch_chance * buff_multiplier
 
-        # 6. 应用上下限（同时兼容顶层 min_catch_rate/max_catch_rate 与嵌套 catch_rate_cap）
-        min_rate = catch_config.get("min_catch_rate", rate_cap.get("min", 0.05))
-        max_rate = catch_config.get("max_catch_rate", rate_cap.get("max", 0.95))
-        catch_chance = max(min_rate, min(max_rate, catch_chance))
+        monster_rarity = enemy_monster.get("rarity", 3)
+        current_hp = enemy_monster.get("current_hp", 0)
+        max_hp = enemy_monster.get("max_hp", 1)
+        hp_percent = current_hp / max(1, max_hp)
+        hp_modifier = self.get_catch_hp_modifier(enemy_monster)
+        catch_chance = self.get_catch_chance(battle, ball_id, buff_multiplier)
 
         enemy_name = enemy_monster.get("nickname") or enemy_monster.get("name", "???")
         rarity_stars = "⭐" * monster_rarity
@@ -698,6 +711,9 @@ class BattleSystem:
         catch_info += f"📊 捕捉率: {catch_chance*100:.1f}%{buff_msg}\n"
 
         if random.random() < catch_chance:
+            if (ball_config.get("effect") or {}).get("heal_after_capture"):
+                enemy_monster["current_hp"] = max_hp
+                enemy_monster["status"] = None
             return {
                 "success": True,
                 "message": f"{catch_info}✨ 捕捉成功！{enemy_name} {rarity_stars} 成为了你的伙伴！",
@@ -724,6 +740,9 @@ class BattleSystem:
         # 状态伤害（烧伤、中毒）
         status_messages = self.status_handler.apply_status_damage(battle)
         messages.extend(status_messages)
+
+        # 寄生种子、噩梦、束缚
+        messages.extend(self.status_handler.apply_lingering_damage(battle))
 
         # 回复效果
         regen_messages = self.status_handler.apply_regen_effects(battle)

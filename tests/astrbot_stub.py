@@ -254,6 +254,8 @@ def load_plugin(tmp_dir: Path, config: Optional[Dict[str, Any]] = None):
         sys.path.insert(0, parent)
     pkg_name = plugin_root.name
     main_mod = importlib.import_module(f"{pkg_name}.main")
+    # 模块只导入一次，每次加载都要指向本次的数据目录
+    main_mod.StarTools = sys.modules["astrbot.api.star"].StarTools
     ctx = FakeContext()
     plugin = main_mod.SpiritGamePlugin(ctx, config or {})
     return plugin, ctx

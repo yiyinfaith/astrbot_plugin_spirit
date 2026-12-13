@@ -232,8 +232,13 @@ class SpiritGamePlugin(Star):
         }
 
     async def _guard(
-        self, event: AstrMessageEvent, gen: AsyncIterator[Any]
+        self, event: AstrMessageEvent, gen: AsyncIterator[Any], allow_in_battle: bool = True
     ) -> AsyncIterator[Any]:
+        # 战斗中的队伍数据以战斗为准，此时改动精灵会被战斗结果覆盖
+        if not allow_in_battle and self.battle_handlers.has_active_battle(event.get_sender_id()):
+            await gen.aclose()
+            yield event.plain_result("⚔️ 战斗中不能进行此操作，请先结束战斗或发送「精灵退出」")
+            return
         try:
             async for item in gen:
                 yield maybe_forward(event, item)
@@ -280,7 +285,7 @@ class SpiritGamePlugin(Star):
     @filter.command("精灵治疗")
     async def cmd_heal(self, event: AstrMessageEvent):
         """治疗所有精灵"""
-        async for result in self._guard(event, self.player_handlers.cmd_heal(event)):
+        async for result in self._guard(event, self.player_handlers.cmd_heal(event), allow_in_battle=False):
             yield result
 
     @filter.command("精灵排行", alias={"精灵排行榜"})
@@ -298,9 +303,9 @@ class SpiritGamePlugin(Star):
             yield result
 
     @filter.command("精灵详情")
-    async def cmd_detail(self, event: AstrMessageEvent, index: int = 1):
-        """查看精灵详情"""
-        async for result in self._guard(event, self.monster_handlers.cmd_detail(event, index)):
+    async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
+        """填序号看自己的精灵，填名称查精灵、道具、技能或首领资料"""
+        async for result in self._guard(event, self.monster_handlers.cmd_detail(event, target)):
             yield result
 
     @filter.command("精灵队伍")
@@ -312,31 +317,31 @@ class SpiritGamePlugin(Star):
     @filter.command("精灵上阵")
     async def cmd_deploy(self, event: AstrMessageEvent, index: int = 0):
         """从背包上阵精灵到队伍"""
-        async for result in self._guard(event, self.monster_handlers.cmd_deploy(event, index)):
+        async for result in self._guard(event, self.monster_handlers.cmd_deploy(event, index), allow_in_battle=False):
             yield result
 
     @filter.command("精灵下阵")
     async def cmd_withdraw(self, event: AstrMessageEvent, position: int = 0):
         """将精灵从队伍移回背包"""
-        async for result in self._guard(event, self.monster_handlers.cmd_withdraw(event, position)):
+        async for result in self._guard(event, self.monster_handlers.cmd_withdraw(event, position), allow_in_battle=False):
             yield result
 
     @filter.command("精灵进化")
     async def cmd_evolve(self, event: AstrMessageEvent, index: int = 0):
         """进化精灵"""
-        async for result in self._guard(event, self.monster_handlers.cmd_evolve(event, index)):
+        async for result in self._guard(event, self.monster_handlers.cmd_evolve(event, index), allow_in_battle=False):
             yield result
 
     @filter.command("精灵改名")
     async def cmd_rename(self, event: AstrMessageEvent, index: int = 0, *name_parts):
         """给精灵起昵称"""
-        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, index, *name_parts)):
+        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, index, *name_parts), allow_in_battle=False):
             yield result
 
     @filter.command("精灵放生")
     async def cmd_release(self, event: AstrMessageEvent, index: int = 0):
         """放生精灵"""
-        async for result in self._guard(event, self.monster_handlers.cmd_release(event, index)):
+        async for result in self._guard(event, self.monster_handlers.cmd_release(event, index), allow_in_battle=False):
             yield result
 
     # ==================== 冒险与战斗指令 ====================

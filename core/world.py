@@ -158,6 +158,9 @@ class ExplorationMap:
     is_completed: bool = False  # 是否完成（找到出口/击败BOSS）
     created_at: str = ""
 
+    # 祝福事件：下一场战斗生效的增益 {"percent": 20, "turns": 5}
+    next_battle_buff: Dict = field(default_factory=dict)
+
     def get_cell(self, x: int, y: int) -> Optional[MapCell]:
         """获取指定坐标的格子"""
         key = f"{x},{y}"
@@ -258,6 +261,7 @@ class ExploreResult:
     # 事件
     event_type: EventType = None
     event_message: str = ""
+    event_data: Dict = field(default_factory=dict)
 
     # 地图状态
     map_completed: bool = False
@@ -684,7 +688,7 @@ class WorldManager:
         """填充事件格子"""
         events = [
             (EventType.HEAL, 40, {"heal_percent": 30, "message": "发现了神秘的治愈泉水！"}),
-            (EventType.BUFF, 20, {"buff_type": "attack", "turns": 5, "message": "获得了力量祝福！"}),
+            (EventType.BUFF, 20, {"percent": 20, "turns": 5, "message": "获得了力量祝福！"}),
             (EventType.TRAP, 25, {"damage_percent": 15, "message": "触发了陷阱！"}),
             (EventType.STORY, 15, {"message": "发现了一块古老的石碑..."}),
         ]
@@ -992,6 +996,7 @@ class WorldManager:
         """处理事件格子"""
         result = ExploreResult(success=True, cell_type=cell.cell_type)
         result.event_type = cell.event_type
+        result.event_data = cell.event_data
 
         event_message = cell.event_data.get("message", "发生了一些事情...")
 
@@ -1001,9 +1006,10 @@ class WorldManager:
             result.message = result.event_message
 
         elif cell.event_type == EventType.BUFF:
-            buff_type = cell.event_data.get("buff_type", "attack")
+            percent = cell.event_data.get("percent", 20)
             turns = cell.event_data.get("turns", 5)
-            result.event_message = f"⬆️ {event_message}\n获得 {turns} 回合的增益效果！"
+            exp_map.next_battle_buff = {"percent": percent, "turns": turns}
+            result.event_message = f"⬆️ {event_message}\n下一场战斗前 {turns} 回合，攻击和特攻提升 {percent}%！"
             result.message = result.event_message
 
         elif cell.event_type == EventType.TRAP:

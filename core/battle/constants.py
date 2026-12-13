@@ -84,6 +84,20 @@ BURN_DAMAGE_FRACTION = 16
 # 中毒每回合伤害 (最大HP的1/8)
 POISON_DAMAGE_FRACTION = 8
 
+# 寄生种子、噩梦、束缚每回合伤害 (最大HP的1/16)
+LINGERING_DAMAGE_FRACTION = 16
+
+# 噩梦、束缚默认持续回合
+DEFAULT_NIGHTMARE_DURATION = 4
+DEFAULT_TRAP_DURATION = 4
+
+# 配置与道具中出现过的状态别名 -> 引擎内部状态
+STATUS_ALIASES = {"paralysis": "paralyze", "frozen": "freeze"}
+
+# 百分比增益/减益的叠加上限
+MAX_BUFF_PERCENT = 100
+MAX_DEBUFF_PERCENT = 60
+
 
 # ==================== 战斗奖励 ====================
 

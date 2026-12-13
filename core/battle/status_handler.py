@@ -13,6 +13,7 @@ from typing import Dict, List, TYPE_CHECKING
 from .constants import (
     BURN_DAMAGE_FRACTION,
     POISON_DAMAGE_FRACTION,
+    LINGERING_DAMAGE_FRACTION,
     STAT_NAMES_CN,
     MODIFIABLE_STATS,
 )
@@ -66,6 +67,41 @@ class StatusHandler:
 
         return messages
     
+    def apply_lingering_damage(self, battle: "BattleState") -> List[str]:
+        """结算寄生种子、噩梦、束缚的持续伤害，并清除本回合的守护"""
+        messages = []
+        sides = [
+            (battle.player_monster, battle.enemy_monster),
+            (battle.enemy_monster, battle.player_monster),
+        ]
+        for monster, opponent in sides:
+            if not monster:
+                continue
+            # 本回合没有使用守护，则重置连续使用计数
+            if not monster.pop("_protected", False):
+                monster.pop("_protect_streak", None)
+            if monster.get("current_hp", 0) <= 0:
+                continue
+
+            name = monster.get("nickname") or monster.get("name", "???")
+            damage = max(1, monster["max_hp"] // LINGERING_DAMAGE_FRACTION)
+
+            if monster.get("_leech_seed"):
+                dealt = min(damage, monster["current_hp"])
+                monster["current_hp"] -= dealt
+                messages.append(f"{name} 被寄生种子吸取了体力！(-{dealt})")
+                if opponent and opponent.get("current_hp", 0) > 0:
+                    opponent["current_hp"] = min(opponent["max_hp"], opponent["current_hp"] + dealt)
+
+            for key, text in (("_nightmare_turns", "被噩梦折磨"), ("_trap_turns", "被束缚所伤")):
+                turns = monster.get(key, 0)
+                if turns > 0 and monster["current_hp"] > 0:
+                    monster["current_hp"] = max(0, monster["current_hp"] - damage)
+                    monster[key] = turns - 1
+                    messages.append(f"{name} {text}！(-{damage})")
+
+        return messages
+
     def apply_regen_effects(self, battle: "BattleState") -> List[str]:
         """
         应用回复效果、护盾衰减、混乱等持续效果

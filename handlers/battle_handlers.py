@@ -10,6 +10,7 @@ from typing import Dict, Optional, Tuple, TYPE_CHECKING
 from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
 
+from ..core.battle.item_effects import MEDICINE_TYPES, medicine_block_reason
 from ..core.message_tracker import MessageType, get_message_tracker
 
 if TYPE_CHECKING:
@@ -120,6 +121,11 @@ class BattleHandlers:
         """清除活跃战斗（用户级别隔离）"""
         self._active_battles.pop(f"{umo}:{user_id}", None)
 
+    def has_active_battle(self, user_id: str) -> bool:
+        """玩家在任意会话中是否有进行中的战斗"""
+        suffix = f":{user_id}"
+        return any(k.endswith(suffix) and b.is_active for k, b in self._active_battles.items())
+
     def clear_player_battles(self, user_id: str) -> int:
         """清除指定用户在所有会话中的活跃战斗（供管理后台/运维调用）"""
         suffix = f":{user_id}"
@@ -142,7 +148,7 @@ class BattleHandlers:
         )
 
     async def _require_active_battle(
-        self, event: AstrMessageEvent
+        self, event: AstrMessageEvent, allow_fainted: bool = False
     ) -> Tuple[Optional[str], Optional[str], Optional[object], Optional[dict], Optional[str]]:
         """校验玩家当前是否处于活跃战斗中"""
         user_id = event.get_sender_id()
@@ -162,6 +168,9 @@ class BattleHandlers:
             self.clear_active_battle(umo, user_id)
             await self.plugin.db.async_clear_game_state(user_id)
             return user_id, umo, None, None, "❌ 战斗数据异常，已重置战斗状态"
+
+        if not allow_fainted and battle.player_monster.get("current_hp", 0) <= 0:
+            return user_id, umo, None, None, "💀 出战精灵已经倒下，请先发送「精灵切换 序号」换上其他精灵"
 
         return user_id, umo, battle, state_data, None
 
@@ -192,6 +201,10 @@ class BattleHandlers:
                 f"{skill_menu}\n\n"
                 f"{self._battle_hint_footer(prefix)}"
             )
+            return
+
+        if self.has_active_battle(user_id):
+            yield event.plain_result("⚔️ 你在其他会话中还有未结束的战斗，可发送「精灵退出」结束它")
             return
 
         # 检查是否正在探索中
@@ -232,7 +245,9 @@ class BattleHandlers:
             yield event.plain_result("❌ 没有配置精灵数据")
             return
 
-        await self.pm.consume_stamina(user_id, stamina_cost)
+        if not await self.pm.consume_stamina(user_id, stamina_cost):
+            yield event.plain_result("❌ 体力不足！")
+            return
 
         # 随机生成野生精灵
         template_id = random.choice(list(monsters.keys()))
@@ -308,6 +323,17 @@ class BattleHandlers:
                 battle.player_active_index = idx
                 break
 
+        # 探索中获得的祝福在下一场战斗生效
+        blessing_text = ""
+        exp_map = self.world_manager.get_active_map(user_id)
+        if exp_map and exp_map.next_battle_buff:
+            buff, exp_map.next_battle_buff = exp_map.next_battle_buff, {}
+            for m in battle.player_team:
+                for stat in ("attack", "sp_attack"):
+                    m[f"_buff_{stat}"] = buff["percent"]
+                    m[f"_buff_{stat}_turns"] = buff["turns"]
+            blessing_text = f"💪 力量祝福生效：攻击、特攻提升 {buff['percent']}%（{buff['turns']} 回合）\n"
+
         self.set_active_battle(umo, battle, user_id)
 
         battle_text = self.battle_system.get_battle_status_text(battle)
@@ -320,7 +346,7 @@ class BattleHandlers:
             await self._recall_map_message(event, user_id)
 
         battle_start_text = (
-            f"{battle_type_text}\n\n"
+            f"{battle_type_text}\n{blessing_text}\n"
             f"{battle_text}\n\n"
             f"{skill_menu}\n\n"
             f"{self._battle_hint_footer(prefix)}"
@@ -417,16 +443,9 @@ class BattleHandlers:
             hp_percent = current_hp / max_hp if max_hp > 0 else 1.0
             hp_bar = "█" * int(hp_percent * 10) + "░" * (10 - int(hp_percent * 10))
 
-            catch_config = self.config.catch_config
-            rarity_rates = catch_config.get("rarity_catch_rates", {})
-            base_rate = rarity_rates.get(str(enemy_rarity), 0.5)
-
-            hp_config = catch_config.get("hp_modifier", {})
-            hp_min = hp_config.get("min_multiplier", 0.0)
-            hp_max = hp_config.get("max_multiplier", 1.0)
-            hp_modifier = hp_max - (hp_max - hp_min) * hp_percent
-            min_rate = catch_config.get("min_catch_rate", 0.01) * 100
-            max_rate = catch_config.get("max_catch_rate", 0.95) * 100
+            base_rate = self.config.catch_config.get("rarity_catch_rates", {}).get(str(enemy_rarity), 0.5)
+            hp_modifier = self.battle_system.get_catch_hp_modifier(enemy_monster or {})
+            buff = await self.pm.get_buff_multiplier(user_id, "catch_rate")
 
             lines = [
                 f"🎯 捕捉目标: {enemy_name} {rarity_stars}",
@@ -437,20 +456,8 @@ class BattleHandlers:
             ]
 
             for ball in available_balls:
-                ball_rate = ball["capture_rate"]
-                if ball_rate >= 255:
-                    rate_desc = "必定成功"
-                else:
-                    est_rate = (
-                        base_rate
-                        * hp_modifier
-                        * ball_rate
-                        * self.plugin.catch_rate_multiplier
-                        * 100
-                    )
-                    est_rate = min(max_rate, max(min_rate, est_rate))
-                    rate_desc = f"≈{est_rate:.0f}%"
-                lines.append(f"  • {ball['name']} ×{ball['count']} ({rate_desc})")
+                chance = self.battle_system.get_catch_chance(battle, ball["id"], buff)
+                lines.append(f"  • {ball['name']} ×{ball['count']} (≈{chance * 100:.0f}%)")
 
             lines.append("━━━━━━━━━━━━━━━━━━")
             lines.append("💡 使用方法: 精灵捕捉 <精灵球名>")
@@ -476,6 +483,10 @@ class BattleHandlers:
         async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
             yield resp
 
+    @staticmethod
+    def _usable_in_battle(item: dict) -> bool:
+        return item.get("type") in MEDICINE_TYPES or bool((item.get("effect") or {}).get("battle_buff"))
+
     async def cmd_battle_item(self, event: AstrMessageEvent, item_name: str = ""):
         """
         在战斗中使用道具
@@ -495,7 +506,7 @@ class BattleHandlers:
                 if count <= 0:
                     continue
                 item = self.config.get_item("items", item_id)
-                if item and item.get("type") in ["heal", "cure_status", "full_restore"]:
+                if item and self._usable_in_battle(item):
                     usable_items.append((item, count))
 
             if not usable_items:
@@ -524,11 +535,20 @@ class BattleHandlers:
             yield event.plain_result(f"❌ 你没有 {item['name']}")
             return
 
-        if item.get("type", "") not in ["heal", "cure_status", "full_restore"]:
+        if not self._usable_in_battle(item):
             yield event.plain_result(f"❌ {item['name']} 不能在战斗中使用")
             return
 
-        await self.pm.use_item(user_id, item["id"])
+        # 药品无效时不消耗道具和回合
+        if item.get("type") in MEDICINE_TYPES:
+            reason = medicine_block_reason(battle.player_monster, item)
+            if reason:
+                yield event.plain_result(f"❌ {reason}")
+                return
+
+        if not await self.pm.use_item(user_id, item["id"]):
+            yield event.plain_result(f"❌ 你没有 {item['name']}")
+            return
         battle_action = BattleAction(
             action_type=ActionType.ITEM,
             actor_id=battle.player_monster.get("instance_id", ""),
@@ -543,7 +563,7 @@ class BattleHandlers:
         指令: 精灵切换 [序号]
         """
         _, _, BattleAction, ActionType, _ = self._get_imports()
-        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
+        user_id, umo, battle, state_data, err = await self._require_active_battle(event, allow_fainted=True)
         if err:
             yield event.plain_result(err)
             return
@@ -691,6 +711,24 @@ class BattleHandlers:
             exp_gained = int(battle.exp_gained * self.plugin.exp_multiplier * exp_buff)
             coins_gained = int(battle.coins_gained * self.plugin.coin_multiplier * coin_buff)
 
+            # BOSS：首次击败发放首通奖励，掉落每次结算
+            extra_lines = []
+            if battle.battle_type == BattleType.BOSS:
+                record = await self.pm.record_boss_clear(user_id, battle.boss_id)
+                if record.get("is_first_clear"):
+                    first = battle.boss_config.get("rewards") or {}
+                    exp_gained += int(first.get("exp") or 0)
+                    coins_gained += int(first.get("coins") or 0)
+                    diamonds = int(first.get("diamonds") or 0)
+                    await self.pm.add_currency(user_id, diamonds=diamonds)
+                    extra_lines.append(f"🎖️ 首次击败，已计入首通奖励（💎{diamonds} 钻石）")
+                for drop in battle.items_dropped:
+                    drop_item = self.config.get_item("items", drop["item_id"])
+                    if not drop_item:
+                        continue
+                    await self.pm.add_item(user_id, drop["item_id"], drop["amount"])
+                    extra_lines.append(f"📦 掉落 {drop_item['name']} x{drop['amount']}")
+
             await self.pm.add_currency(user_id, coins=coins_gained)
             await self.pm.record_battle(user_id, is_win=True)
 
@@ -708,6 +746,7 @@ class BattleHandlers:
                         level_up_messages.append(
                             f"🎉 {monster.get_display_name()} 升到了 Lv.{monster.level}！"
                         )
+                        level_up_messages.extend(monster.describe_new_skills(result, self.config))
                         if result["can_evolve"]:
                             level_up_messages.append(
                                 f"✨ {monster.get_display_name()} 可以进化了！发送「精灵进化」查看"
@@ -719,11 +758,10 @@ class BattleHandlers:
             if exp_map:
                 if battle.battle_type == BattleType.BOSS:
                     self.world_manager.mark_boss_defeated(user_id)
-                    await self.pm.record_boss_clear(user_id, battle.boss_id)
                 else:
                     self.world_manager.mark_monster_defeated(user_id)
 
-            level_up_text = "\n".join(level_up_messages)
+            level_up_text = "\n".join(extra_lines + level_up_messages)
             if level_up_text:
                 level_up_text = "\n" + level_up_text
 

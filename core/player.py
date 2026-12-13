@@ -7,7 +7,9 @@
 """
 
 from typing import Dict, List, Optional, TYPE_CHECKING
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from .battle.item_effects import strip_battle_temps
 
 if TYPE_CHECKING:
     from ..database.db import Database
@@ -99,8 +101,12 @@ class PlayerManager:
             if recovered > 0:
                 new_stamina = await self.db.async_restore_stamina(user_id, recovered)
                 player["stamina"] = new_stamina
+                # 只推进已结算的时间，保留不足一点的零头，避免频繁查询拖慢恢复
+                last_update = datetime.strptime(player["last_stamina_update"], "%Y-%m-%d %H:%M:%S")
+                last_update += timedelta(minutes=recovered * self.STAMINA_RECOVERY_MINUTES)
+                player["last_stamina_update"] = last_update.strftime("%Y-%m-%d %H:%M:%S")
                 await self.db.async_update_player(user_id, {
-                    "last_stamina_update": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    "last_stamina_update": player["last_stamina_update"]
                 })
 
         return player
@@ -172,17 +178,11 @@ class PlayerManager:
         Returns:
             是否成功（金币不足返回False）
         """
-        player = await self.db.async_get_player(user_id)
-        if not player or player["coins"] < amount:
-            return False
-        return await self.db.async_add_player_currency(user_id, coins=-amount)
+        return await self.db.async_spend_player_currency(user_id, coins=amount)
 
     async def spend_diamonds(self, user_id: str, amount: int) -> bool:
-        """消费钻石"""
-        player = await self.db.async_get_player(user_id)
-        if not player or player["diamonds"] < amount:
-            return False
-        return await self.db.async_add_player_currency(user_id, diamonds=-amount)
+        """消费钻石，钻石不足返回 False"""
+        return await self.db.async_spend_player_currency(user_id, diamonds=amount)
 
     # ==================== 体力操作 ====================
 
@@ -243,8 +243,7 @@ class PlayerManager:
         current_count = await self.db.async_get_player_monster_count(user_id)
         if current_count >= self.MAX_MONSTER_CAPACITY:
             return False
-        return await self.db.async_add_monster(user_id, monster_data)
-
+        return await self.db.async_add_monster(user_id, strip_battle_temps(monster_data))
 
     async def get_monsters(self, user_id: str) -> List[Dict]:
         """获取玩家所有精灵"""
@@ -260,7 +259,7 @@ class PlayerManager:
 
     async def update_monster_from_dict(self, instance_id: str, monster_data: Dict) -> bool:
         """从字典更新精灵"""
-        return await self.db.async_update_monster(instance_id, monster_data)
+        return await self.db.async_update_monster(instance_id, strip_battle_temps(monster_data))
 
     async def release_monster(self, user_id: str, instance_id: str) -> bool:
         """
@@ -351,6 +350,14 @@ class PlayerManager:
         team_ids[pos1], team_ids[pos2] = team_ids[pos2], team_ids[pos1]
         return await self.set_team(user_id, team_ids)
 
+    async def change_team_hp(self, user_id: str, percent: int) -> None:
+        """按最大 HP 的百分比增减队伍中存活精灵的血量，扣血时至少保留 1 点"""
+        for m in await self.get_team(user_id):
+            if m.get("current_hp", 0) <= 0:
+                continue
+            m["current_hp"] = max(1, min(m["max_hp"], m["current_hp"] + int(m["max_hp"] * percent / 100)))
+            await self.update_monster_from_dict(m["instance_id"], m)
+
     async def get_first_available_monster(self, user_id: str) -> Optional[Dict]:
         """获取队伍中第一个未倒下的精灵"""
         team = await self.get_team(user_id)
@@ -374,21 +381,6 @@ class PlayerManager:
         healed_count = 0
 
         for monster_data in monsters:
-            if monster_data["current_hp"] < monster_data["max_hp"] or monster_data.get("status"):
-                monster_data["current_hp"] = monster_data["max_hp"]
-                monster_data["status"] = None
-                monster_data["status_turns"] = 0
-                await self.db.async_update_monster(monster_data["instance_id"], monster_data)
-                healed_count += 1
-
-        return healed_count
-
-    async def heal_team(self, user_id: str) -> int:
-        """治疗队伍精灵"""
-        team = await self.get_team(user_id)
-        healed_count = 0
-
-        for monster_data in team:
             if monster_data["current_hp"] < monster_data["max_hp"] or monster_data.get("status"):
                 monster_data["current_hp"] = monster_data["max_hp"]
                 monster_data["status"] = None
@@ -563,14 +555,20 @@ class PlayerManager:
             source: 来源（道具名称等）
         
         Returns:
-            是否成功
+            是否成功（已有更强的同类增益时返回 False，避免被弱效果覆盖）
         """
         buffs = await self.get_active_buffs(user_id)
-        
-        expires_at = datetime.now()
-        from datetime import timedelta
-        expires_at += timedelta(minutes=duration_minutes)
-        
+
+        start = datetime.now()
+        current = buffs.get(buff_type)
+        if current:
+            if current.get("value", 1.0) > buff_value:
+                return False
+            if current.get("value") == buff_value:
+                # 同强度重复使用时顺延时间
+                start = max(start, datetime.strptime(current["expires_at"], "%Y-%m-%d %H:%M:%S"))
+        expires_at = start + timedelta(minutes=duration_minutes)
+
         buffs[buff_type] = {
             "value": buff_value,
             "expires_at": expires_at.strftime("%Y-%m-%d %H:%M:%S"),
@@ -578,6 +576,28 @@ class PlayerManager:
         }
         
         return await self._save_buffs(user_id, buffs)
+
+    MONTHLY_CARD = "monthly_card"
+
+    async def activate_monthly_card(self, user_id: str, daily_diamonds: int, days: int) -> str:
+        """激活或续期钻石月卡（含今天共 days 次签到），返回到期日期"""
+        buffs = await self.get_active_buffs(user_id)
+        current = buffs.get(self.MONTHLY_CARD)
+        if current:
+            last_day = datetime.strptime(current["expires_at"], "%Y-%m-%d %H:%M:%S") + timedelta(days=days)
+        else:
+            last_day = datetime.now() + timedelta(days=days - 1)
+        buffs[self.MONTHLY_CARD] = {
+            "value": daily_diamonds,
+            "expires_at": last_day.strftime("%Y-%m-%d 23:59:59"),
+            "source": "钻石月卡",
+        }
+        await self._save_buffs(user_id, buffs)
+        return last_day.strftime("%Y-%m-%d")
+
+    async def get_monthly_card(self, user_id: str) -> Optional[Dict]:
+        """返回生效中的月卡，没有则为 None"""
+        return (await self.get_active_buffs(user_id)).get(self.MONTHLY_CARD)
 
     async def remove_buff(self, user_id: str, buff_type: str) -> bool:
         """移除指定的 buff"""

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import asyncio
 import random
 
+from ..core.battle.item_effects import MEDICINE_TYPES, apply_medicine, medicine_block_reason
 from ..draw import get_help_image_bytes
 
 if TYPE_CHECKING:
@@ -173,13 +174,15 @@ class PlayerHandlers:
             )
             return
 
-        healed = await self.pm.heal_all_monsters(user_id)
-
-        if healed == 0:
+        monsters = await self.pm.get_monsters(user_id)
+        if all(m["current_hp"] >= m["max_hp"] and not m.get("status") for m in monsters):
             yield event.plain_result("💚 你的精灵都很健康，不需要治疗~")
             return
 
-        await self.pm.spend_coins(user_id, heal_cost)
+        if not await self.pm.spend_coins(user_id, heal_cost):
+            yield event.plain_result(f"❌ 金币不足！治疗需要 {heal_cost} 金币")
+            return
+        healed = await self.pm.heal_all_monsters(user_id)
         yield event.plain_result(
             f"💚 治疗完成！\n"
             f"已恢复 {healed} 只精灵的HP和状态\n"
@@ -234,7 +237,7 @@ class PlayerHandlers:
             "精灵帮助 - 显示本帮助（别名：精灵菜单）\n\n"
             "📌 精灵与背包\n"
             "精灵背包 [精灵|物品] - 一页查看货币、精灵与道具\n"
-            "精灵详情 <序号> - 查看精灵详细数值与技能\n"
+            "精灵详情 <序号|名称> - 查看自己的精灵，或查询精灵、道具、技能、首领资料\n"
             "精灵队伍 - 查看当前出战队伍\n"
             "精灵上阵 <序号> - 从背包上阵精灵到队伍\n"
             "精灵下阵 <位置> - 将精灵从队伍移回背包\n"
@@ -300,12 +303,19 @@ class PlayerHandlers:
         await self.pm.restore_stamina(user_id, stamina)
         await self.pm.update_player(user_id, {"last_daily_reward": today})
 
+        card_line = ""
+        card = await self.pm.get_monthly_card(user_id)
+        if card:
+            await self.pm.add_currency(user_id, diamonds=card["value"])
+            card_line = f"🎫 月卡钻石 +{card['value']}（有效期至 {card['expires_at'][:10]}）\n"
+
         yield event.plain_result(
             f"📅 签到成功！\n"
             f"━━━━━━━━━━━━\n"
             f"💰 金币 +{coins}\n"
             f"✨ 经验 +{exp}\n"
             f"⚡ 体力 +{stamina}\n"
+            f"{card_line}"
             f"━━━━━━━━━━━━\n"
             f"明天继续签到有惊喜哦~"
         )
@@ -428,12 +438,16 @@ class PlayerHandlers:
             if player["diamonds"] < total_cost:
                 yield event.plain_result(f"❌ 钻石不足！需要💎{total_cost}，拥有💎{player['diamonds']}")
                 return
-            await self.pm.spend_diamonds(user_id, total_cost)
+            paid = await self.pm.spend_diamonds(user_id, total_cost)
         else:
             if player["coins"] < total_cost:
                 yield event.plain_result(f"❌ 金币不足！需要💰{total_cost}，拥有💰{player['coins']}")
                 return
-            await self.pm.spend_coins(user_id, total_cost)
+            paid = await self.pm.spend_coins(user_id, total_cost)
+
+        if not paid:
+            yield event.plain_result("❌ 余额不足，购买失败")
+            return
 
         # 添加物品
         new_count = await self.pm.add_item(user_id, item["id"], amount)
@@ -488,7 +502,9 @@ class PlayerHandlers:
             return
 
         # 扣除物品，获得金币
-        await self.pm.use_item(user_id, item["id"], amount)
+        if not await self.pm.use_item(user_id, item["id"], amount):
+            yield event.plain_result("❌ 物品不足，出售失败")
+            return
         total_earn = item["sell_price"] * amount
         await self.pm.add_currency(user_id, coins=total_earn)
 
@@ -531,10 +547,21 @@ class PlayerHandlers:
             return
 
         item_type = item.get("type", "")
-        effect = item.get("effect", {})
+        effect = item.get("effect") or {}
+
+        # 战斗中的队伍数据以战斗为准，此时改动精灵会被战斗结果覆盖
+        if item_type in (*MEDICINE_TYPES, "revive", "exp", "special") and \
+                self.plugin.battle_handlers.has_active_battle(user_id):
+            yield event.plain_result(f"⚔️ 战斗中不能这样使用 {item['name']}，药品和强化剂请发送「精灵道具 物品名」")
+            return
+
+        async def consume(amount: int = 1) -> bool:
+            return await self.pm.use_item(user_id, item["id"], amount)
+
+        missing = f"❌ 你没有足够的 {item['name']}"
 
         # 治疗药水
-        if item_type == "heal":
+        if item_type in MEDICINE_TYPES:
             monsters = await self.pm.get_monsters(user_id)
             if not monsters:
                 yield event.plain_result("❌ 你还没有精灵")
@@ -544,37 +571,34 @@ class PlayerHandlers:
                 return
 
             monster = monsters[target - 1]
-            max_hp = monster["stats"]["hp"]
-            if monster["current_hp"] >= max_hp:
-                yield event.plain_result(f"❌ {monster.get('nickname') or monster['name']} HP已满")
+            reason = medicine_block_reason(monster, item)
+            if reason:
+                yield event.plain_result(f"❌ {reason}")
                 return
-
-            await self.pm.use_item(user_id, item["id"])
-            old_hp = monster["current_hp"]
-            if effect.get("full_heal") or effect.get("heal_percent") == 100:
-                new_hp = max_hp
-            elif effect.get("heal_percent"):
-                heal_amount = max(1, int(max_hp * effect["heal_percent"] / 100))
-                new_hp = min(old_hp + heal_amount, max_hp)
-            else:
-                heal_amount = effect.get("heal_hp", 30)
-                new_hp = min(old_hp + heal_amount, max_hp)
-            monster["current_hp"] = new_hp
+            if not await consume():
+                yield event.plain_result(missing)
+                return
+            messages = apply_medicine(monster, item)
             await self.pm.update_monster_from_dict(monster["instance_id"], monster)
 
             yield event.plain_result(
-                f"💊 使用了 {item['name']}！\n"
-                f"{monster.get('nickname') or monster['name']} HP: {old_hp} → {new_hp}"
+                f"💊 使用了 {item['name']}！\n" + "\n".join(messages)
+                + f"\nHP: {monster['current_hp']}/{monster['max_hp']}"
             )
 
         # 体力药水
         elif item_type == "stamina":
-            await self.pm.use_item(user_id, item["id"])
+            if player["stamina"] >= player["max_stamina"]:
+                yield event.plain_result("⚡ 体力已满，不需要使用")
+                return
+            if not await consume():
+                yield event.plain_result(missing)
+                return
             restore = effect.get("restore_stamina", 30)
             new_stamina = await self.pm.restore_stamina(user_id, restore)
             yield event.plain_result(
                 f"⚡ 使用了 {item['name']}！\n"
-                f"体力恢复了 {restore} 点，当前: {new_stamina}/{player.get('max_stamina', 100)}"
+                f"体力恢复了 {max(0, new_stamina - player['stamina'])} 点，当前: {new_stamina}/{player.get('max_stamina', 100)}"
             )
 
         # 经验糖果
@@ -588,7 +612,12 @@ class PlayerHandlers:
                 return
 
             monster = monsters[target - 1]
-            await self.pm.use_item(user_id, item["id"])
+            if monster.get("level", 1) >= 100:
+                yield event.plain_result("❌ 该精灵已满级")
+                return
+            if not await consume():
+                yield event.plain_result(missing)
+                return
             exp_amount = effect.get("give_exp", 100)
 
             from ..core import MonsterInstance
@@ -600,16 +629,39 @@ class PlayerHandlers:
             text += f"{monster_inst.get_display_name()} 获得了 {exp_amount} 经验"
             if result.get("leveled_up"):
                 text += f"\n🎉 升级了！Lv.{result['old_level']} → Lv.{result['new_level']}"
+                for line in monster_inst.describe_new_skills(result, self.config):
+                    text += f"\n{line}"
+                if result.get("can_evolve"):
+                    text += f"\n✨ 可以进化了！发送「精灵进化 {target}」"
             yield event.plain_result(text)
 
         # 礼包
         elif item_type == "gift":
-            await self.pm.use_item(user_id, item["id"])
-            min_d = effect.get("diamonds_min", 10)
-            max_d = effect.get("diamonds_max", 30)
-            diamonds = random.randint(min_d, max_d)
-            await self.pm.add_currency(user_id, diamonds=diamonds)
-            yield event.plain_result(f"🎁 打开了 {item['name']}！\n获得了 💎{diamonds} 钻石！")
+            if not await consume():
+                yield event.plain_result(missing)
+                return
+            coins = int(effect.get("coins") or 0)
+            if effect.get("coins_max"):
+                coins += random.randint(effect.get("coins_min", 0), effect["coins_max"])
+            diamonds = 0
+            if effect.get("diamonds_max"):
+                diamonds = random.randint(effect.get("diamonds_min", 0), effect["diamonds_max"])
+            gained = dict(effect.get("items") or {})
+            if effect.get("possible_items"):
+                picked = random.choice(effect["possible_items"])
+                gained[picked] = gained.get(picked, 0) + 1
+
+            await self.pm.add_currency(user_id, coins=coins, diamonds=diamonds)
+            lines = [f"🎁 打开了 {item['name']}！获得："]
+            if coins:
+                lines.append(f"💰 金币 x{coins}")
+            if diamonds:
+                lines.append(f"💎 钻石 x{diamonds}")
+            for gained_id, count in gained.items():
+                await self.pm.add_item(user_id, gained_id, count)
+                gained_item = self.config.get_item("items", gained_id) or {}
+                lines.append(f"📦 {gained_item.get('name', gained_id)} x{count}")
+            yield event.plain_result("\n".join(lines))
 
         # 复活药
         elif item_type == "revive":
@@ -626,12 +678,14 @@ class PlayerHandlers:
                 yield event.plain_result(f"❌ {monster.get('nickname') or monster['name']} 还活着，不需要复活")
                 return
 
-            await self.pm.use_item(user_id, item["id"])
+            if not await consume():
+                yield event.plain_result(missing)
+                return
             heal_percent = effect.get("heal_percent", 50)
             max_hp = monster["stats"]["hp"]
             new_hp = max(1, int(max_hp * heal_percent / 100))
             monster["current_hp"] = new_hp
-            monster["status"] = "normal"
+            monster["status"] = None
             await self.pm.update_monster_from_dict(monster["instance_id"], monster)
 
             yield event.plain_result(
@@ -647,6 +701,9 @@ class PlayerHandlers:
 
             # 持续性增益道具 - 可在背包中使用
             if buff_type in ["catch_rate", "exp_rate", "coin_rate"]:
+                if not await consume():
+                    yield event.plain_result(missing)
+                    return
                 # 使用 PlayerManager 的 add_buff 方法
                 success = await self.pm.add_buff(
                     user_id=user_id,
@@ -657,9 +714,6 @@ class PlayerHandlers:
                 )
 
                 if success:
-                    # 扣除道具
-                    await self.pm.use_item(user_id, item["id"], 1)
-
                     buff_names = {
                         "catch_rate": "🎯 捕捉率",
                         "exp_rate": "📈 经验获取",
@@ -681,7 +735,8 @@ class PlayerHandlers:
                         f"💡 在探索和战斗中将自动生效！"
                     )
                 else:
-                    yield event.plain_result("❌ 使用失败，请稍后再试")
+                    await self.pm.add_item(user_id, item["id"], 1)
+                    yield event.plain_result("❌ 已有更强的同类增益在生效，道具未消耗")
                 return
 
             # 战斗增益道具 - 只能在战斗中使用
@@ -692,7 +747,7 @@ class PlayerHandlers:
                     f"📋 效果: {item.get('description', '提升战斗属性')}\n"
                     f"━━━━━━━━━━━━\n"
                     f"⚠️ 此道具只能在战斗中使用！\n"
-                    f"进入战斗后，选择「道具」选项即可使用"
+                    f"进入战斗后，发送「精灵道具 {item['name']}」使用"
                 )
                 return
 
@@ -724,9 +779,11 @@ class PlayerHandlers:
                 else:
                     new_ivs = GameFormulas.generate_ivs()
 
+                if not await consume():
+                    yield event.plain_result(missing)
+                    return
                 monster_inst.ivs = new_ivs
                 monster_inst.recalculate_stats(self.config)
-                await self.pm.use_item(user_id, item["id"])
                 await self.pm.update_monster(monster_inst)
 
                 new_total = sum(new_ivs.values())
@@ -746,8 +803,11 @@ class PlayerHandlers:
 
             # 技能遗忘药 - 遗忘一个技能
             elif "技能遗忘" in item["name"] or effect.get("forget_skill"):
-                if not monster_inst.skills:
-                    yield event.plain_result(f"❌ {monster_inst.get_display_name()} 还没有学会任何技能")
+                if len(monster_inst.skills) <= 1:
+                    yield event.plain_result(f"❌ {monster_inst.get_display_name()} 至少要保留 1 个技能")
+                    return
+                if not await consume():
+                    yield event.plain_result(missing)
                     return
 
                 # 遗忘最后一个技能
@@ -756,7 +816,6 @@ class PlayerHandlers:
                 skill_name = skill_info.get("name", forgotten_skill_id) if skill_info else forgotten_skill_id
 
                 monster_inst.forget_skill(forgotten_skill_id)
-                await self.pm.use_item(user_id, item["id"])
                 await self.pm.update_monster(monster_inst)
 
                 yield event.plain_result(
@@ -791,8 +850,10 @@ class PlayerHandlers:
 
                 # 随机选择一个技能
                 new_skill_id, new_skill_data = random.choice(available_skills)
+                if not await consume():
+                    yield event.plain_result(missing)
+                    return
                 monster_inst.learn_skill(new_skill_id)
-                await self.pm.use_item(user_id, item["id"])
                 await self.pm.update_monster(monster_inst)
 
                 yield event.plain_result(
@@ -809,25 +870,62 @@ class PlayerHandlers:
 
         # ==================== 订阅类道具 (subscription) ====================
         elif item_type == "subscription":
-            # 目前简化处理：直接发放奖励
-            daily_reward = effect.get("daily_diamonds", 30)
-            duration_days = effect.get("duration_days", 30)
+            daily = int(effect.get("daily_diamonds", 30))
+            days = int(effect.get("duration_days", 30))
+            had_card = await self.pm.get_monthly_card(user_id) is not None
+            if not await consume():
+                yield event.plain_result(missing)
+                return
+            last_day = await self.pm.activate_monthly_card(user_id, daily, days)
 
-            # 立即发放首次奖励 + 总价值提示
-            await self.pm.use_item(user_id, item["id"])
-            await self.pm.add_currency(user_id, diamonds=daily_reward)
+            from datetime import datetime
+            text = f"🎫 激活了 {item['name']}！有效期至 {last_day}\n每天签到时额外领取 💎{daily} 钻石"
+            # 今天已经签到过，补发当天这份
+            if player.get("last_daily_reward") == datetime.now().strftime("%Y-%m-%d") and not had_card:
+                await self.pm.add_currency(user_id, diamonds=daily)
+                text += f"\n✅ 今天已签到，已补发 💎{daily}"
+            yield event.plain_result(text)
 
-            total_value = daily_reward * duration_days
-            yield event.plain_result(
-                f"🎫 激活了 {item['name']}！\n"
-                f"━━━━━━━━━━━━\n"
-                f"📅 有效期: {duration_days}天\n"
-                f"💎 每日奖励: {daily_reward}钻石\n"
-                f"💰 总价值: {total_value}钻石\n"
-                f"━━━━━━━━━━━━\n"
-                f"✅ 已发放今日奖励 💎{daily_reward}\n"
-                f"⚠️ 请每天签到领取剩余奖励！"
-            )
+        # ==================== 探索道具 (tool) ====================
+        elif item_type == "tool":
+            exp_map = self.plugin.world_manager.get_active_map(user_id)
+            if not exp_map:
+                yield event.plain_result(f"❌ {item['name']} 只能在探索地图时使用")
+                return
+            if effect.get("instant_escape"):
+                yield event.plain_result("💡 直接发送「精灵退出」就能免费离开并保留奖励，道具未消耗")
+                return
+            if not effect.get("reveal_map"):
+                yield event.plain_result(f"❌ {item['name']} 的效果尚未实现，道具未消耗")
+                return
+            if all(c.is_visible or c.is_explored for c in exp_map.cells.values()):
+                yield event.plain_result("🗺️ 地图已经全部可见，道具未消耗")
+                return
+            if not await consume():
+                yield event.plain_result(missing)
+                return
+            for cell in exp_map.cells.values():
+                cell.is_visible = True
+            yield event.plain_result(f"📡 使用了 {item['name']}，整张地图已显示！")
+            async for result in self.plugin.explore_handlers.cmd_map(event):
+                yield result
+
+        # ==================== 可兑换材料 ====================
+        elif effect.get("exchange_count"):
+            need = int(effect["exchange_count"])
+            result_id = effect.get("exchange_result", "")
+            if result_id == "random_stone":
+                stones = [k for k, v in self.config.items.items() if v.get("type") == "evolution"]
+                result_id = random.choice(stones) if stones else ""
+            result_item = self.config.get_item("items", result_id)
+            if not result_item:
+                yield event.plain_result(f"❌ {item['name']} 暂时无法兑换")
+                return
+            if not await consume(need):
+                yield event.plain_result(f"❌ 兑换需要 {need} 个 {item['name']}")
+                return
+            await self.pm.add_item(user_id, result_id, 1)
+            yield event.plain_result(f"🔄 消耗 {need} 个 {item['name']}，兑换到 {result_item['name']} x1")
 
         else:
             yield event.plain_result(

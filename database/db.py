@@ -410,6 +410,19 @@ class Database:
                 ''', (coins, diamonds, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id))
                 return cursor.rowcount > 0
 
+    def spend_player_currency(self, user_id: str, coins: int = 0, diamonds: int = 0) -> bool:
+        """原子扣费：余额不足时不扣除并返回 False"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('''
+                    UPDATE players
+                    SET coins = coins - ?, diamonds = diamonds - ?, updated_at = ?
+                    WHERE user_id = ? AND coins >= ? AND diamonds >= ?
+                ''', (coins, diamonds, datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                      user_id, coins, diamonds))
+                return cursor.rowcount > 0
+
     def consume_stamina(self, user_id: str, amount: int) -> bool:
         """
         消耗体力
@@ -421,15 +434,21 @@ class Database:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 # 先检查体力是否足够
-                cursor.execute('SELECT stamina FROM players WHERE user_id = ?', (user_id,))
+                cursor.execute('SELECT stamina, max_stamina FROM players WHERE user_id = ?', (user_id,))
                 row = cursor.fetchone()
                 if row is None or row["stamina"] < amount:
                     return False
 
+                now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 cursor.execute('''
                     UPDATE players SET stamina = stamina - ?, updated_at = ?
                     WHERE user_id = ?
-                ''', (amount, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id))
+                ''', (amount, now, user_id))
+                # 满体力期间不累计恢复时间，从本次消耗开始重新计时
+                if row["stamina"] >= row["max_stamina"]:
+                    cursor.execute(
+                        'UPDATE players SET last_stamina_update = ? WHERE user_id = ?', (now, user_id)
+                    )
                 return True
 
     def restore_stamina(self, user_id: str, amount: int) -> int:
@@ -1199,6 +1218,10 @@ class Database:
     async def async_add_player_currency(self, user_id: str, coins: int = 0, diamonds: int = 0) -> bool:
         """[异步] 增加玩家货币"""
         return await asyncio.to_thread(self.add_player_currency, user_id, coins, diamonds)
+
+    async def async_spend_player_currency(self, user_id: str, coins: int = 0, diamonds: int = 0) -> bool:
+        """[异步] 原子扣费"""
+        return await asyncio.to_thread(self.spend_player_currency, user_id, coins, diamonds)
 
     async def async_consume_stamina(self, user_id: str, amount: int) -> bool:
         """[异步] 消耗体力"""

@@ -147,13 +147,7 @@ class MonsterInstance:
             original_trainer_name=trainer_name,
         )
 
-        # 处理进化信息
-        evolution = template.get("evolution")
-        if evolution:
-            instance.evolves_to = evolution.get("evolves_to")
-            instance.evolution_level = evolution.get("level_required")
-            instance.evolution_item = evolution.get("item_required")
-
+        instance._load_evolution(template)
         instance.evolves_from = template.get("evolves_from")
 
         # 计算属性
@@ -161,6 +155,13 @@ class MonsterInstance:
         instance.current_hp = instance.max_hp
 
         return instance
+
+    def _load_evolution(self, template: Dict):
+        """从模板读取进化信息（兼容 to/level 与 evolves_to/level_required 两种写法）"""
+        evolution = template.get("evolution") or {}
+        self.evolves_to = evolution.get("to") or evolution.get("evolves_to")
+        self.evolution_level = evolution.get("level") or evolution.get("level_required")
+        self.evolution_item = evolution.get("item_required")
 
     def recalculate_stats(self, config_manager: "ConfigManager" = None):
         """重新计算属性值"""
@@ -243,6 +244,18 @@ class MonsterInstance:
 
         return result
 
+
+    def describe_new_skills(self, result: Dict, config_manager: "ConfigManager") -> List[str]:
+        """把升级结果中的新技能转成提示文本（技能槽满时说明未学会）"""
+        lines = []
+        for skill_id in result.get("new_skills", []):
+            skill = config_manager.get_item("skills", skill_id) or {}
+            name = skill.get("name", skill_id)
+            if skill_id in self.skills:
+                lines.append(f"📖 {self.get_display_name()} 学会了 {name}！")
+            else:
+                lines.append(f"📖 {self.get_display_name()} 想学习 {name}，但技能槽已满（可用技能遗忘药腾出位置）")
+        return lines
 
     def add_evs(self, ev_gains: Dict[str, int], config_manager: "ConfigManager" = None):
         """增加努力值"""
@@ -334,6 +347,7 @@ class MonsterInstance:
         old_battles_total = self.battles_total
 
         # 更新为新模板数据
+        self.evolves_from = self.template_id
         self.template_id = new_template["id"]
         self.name = new_template["name"]
         self.types = new_template.get("types", self.types)
@@ -354,16 +368,7 @@ class MonsterInstance:
                 self.skills.append(skill)
 
         # 更新进化链
-        self.evolves_from = self.template_id
-        new_evolution = new_template.get("evolution")
-        if new_evolution:
-            self.evolves_to = new_evolution.get("evolves_to")
-            self.evolution_level = new_evolution.get("level_required")
-            self.evolution_item = new_evolution.get("item_required")
-        else:
-            self.evolves_to = None
-            self.evolution_level = None
-            self.evolution_item = None
+        self._load_evolution(new_template)
 
         # 重新计算属性
         self.recalculate_stats(config_manager)
@@ -594,8 +599,11 @@ class MonsterInstance:
             if hasattr(instance, key):
                 setattr(instance, key, value)
 
-        # 确保属性计算正确
+        # 确保属性计算正确，进化信息以当前图鉴配置为准
         if config_manager:
+            template = config_manager.get_item("monsters", instance.template_id)
+            if template:
+                instance._load_evolution(template)
             instance.recalculate_stats(config_manager)
 
         return instance

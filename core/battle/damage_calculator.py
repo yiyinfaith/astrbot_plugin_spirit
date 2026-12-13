@@ -131,12 +131,12 @@ class DamageCalculator:
         crit_chance = BASE_CRITICAL_RATE
         
         # 高暴击技能
-        crit_effects = [e for e in skill.get("effects", []) if e.get("type") == "crit_up"]
+        crit_effects = [e for e in skill.get("effects", []) if e.get("type") in ("crit_up", "critical")]
         if crit_effects:
             crit_chance = HIGH_CRITICAL_RATE
             
         # 应用暴击 buff
-        crit_buff = attacker.get("_buff_critical", 0)
+        crit_buff = attacker.get("_buff_critical", 0) + attacker.get("_item_buff_critical", 0)
         if crit_buff > 0:
             crit_chance = min(MAX_CRITICAL_RATE, crit_chance + crit_buff / 100)
             
@@ -176,7 +176,8 @@ class DamageCalculator:
         effective_value = int(base_value * multiplier)
         
         # 应用技能效果产生的 buff/debuff
-        buff_percent = monster.get(f"_buff_{stat_name}", 0)
+        # （技能增益与战斗强化剂叠加后计算）
+        buff_percent = monster.get(f"_buff_{stat_name}", 0) + monster.get(f"_item_buff_{stat_name}", 0)
         debuff_percent = monster.get(f"_debuff_{stat_name}", 0)
         
         if buff_percent > 0:
@@ -203,9 +204,6 @@ class DamageCalculator:
         Returns:
             是否命中
         """
-        if base_accuracy >= 100:
-            return True
-
         # 获取能力等级
         attacker_stages = battle.player_stat_stages if is_player else battle.enemy_stat_stages
         defender_stages = battle.enemy_stat_stages if is_player else battle.player_stat_stages
@@ -232,7 +230,7 @@ class DamageCalculator:
         
         final_accuracy = base_accuracy * acc_final_mult / max(0.01, eva_final_mult)
 
-        return random.random() * 100 < final_accuracy
+        return final_accuracy >= 100 or random.random() * 100 < final_accuracy
     
     def get_weather_modifier(self, weather: str, skill_type: str) -> float:
         """

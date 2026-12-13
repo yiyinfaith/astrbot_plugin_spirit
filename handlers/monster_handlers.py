@@ -7,7 +7,9 @@
 from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api import logger
 
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING
+
+from ..core.encyclopedia import Encyclopedia
 
 if TYPE_CHECKING:
     from ..main import MonsterGamePlugin
@@ -20,6 +22,7 @@ class MonsterHandlers:
         self.plugin = plugin
         self.config = plugin.game_config
         self.pm = plugin.player_manager
+        self.encyclopedia = Encyclopedia(self.config)
 
     def _get_monster_instance_class(self):
         from ..core import MonsterInstance
@@ -177,7 +180,7 @@ class MonsterHandlers:
         lines.append("")
         lines.append("━━━━━━━━━━━━━━━━━━━━")
         if show_monsters:
-            lines.append("⚔️=出战中 | 精灵详情 <序号> | 精灵上阵 <序号>")
+            lines.append("⚔️=出战中 | 精灵详情 <序号或名称> | 精灵上阵 <序号>")
         if show_items:
             lines.append("💡 精灵使用 <物品名> [精灵序号] | 精灵出售 <物品名> [数量]")
         if show_monsters and show_items:
@@ -185,28 +188,42 @@ class MonsterHandlers:
 
         yield event.plain_result("\n".join(lines))
 
-    async def cmd_detail(self, event: AstrMessageEvent, index: int = 1):
+    async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
         """
-        查看精灵详情
-        指令: /精灵 详情 [序号]
+        填序号查看自己的精灵，填名称查看精灵图鉴、道具、技能或首领资料
+        指令: 精灵详情 [序号|名称]
         """
         user_id = event.get_sender_id()
-        MonsterInstance = self._get_monster_instance_class()
-
+        target = str(target).strip() or "1"
         monsters = await self.pm.get_monsters(user_id)
+
+        try:
+            index = int(target)
+        except ValueError:
+            # 昵称与自己的精灵一致时，优先展示自己的精灵
+            own = next((m for m in monsters if m.get("nickname") == target), None)
+            if own:
+                yield event.plain_result(self._own_detail(own))
+                return
+            inventory = await self.pm.get_inventory(user_id)
+            yield event.plain_result(self.encyclopedia.describe(target, inventory))
+            return
+
         if not monsters:
-            yield event.plain_result("📦 你还没有精灵")
+            yield event.plain_result("📦 你还没有精灵\n💡 也可以发送「精灵详情 名称」查询精灵、道具、技能或首领资料")
             return
-
         if index < 1 or index > len(monsters):
-            yield event.plain_result(f"❌ 请输入 1 到 {len(monsters)} 之间的序号")
+            yield event.plain_result(f"❌ 请输入 1 到 {len(monsters)} 之间的序号，或填写精灵、道具等名称")
             return
+        yield event.plain_result(self._own_detail(monsters[index - 1]))
 
-        monster_data = monsters[index - 1]
-        monster = MonsterInstance.from_dict(monster_data, self.config)
-        detail_text = monster.get_detail(self.config)
-
-        yield event.plain_result(detail_text)
+    def _own_detail(self, monster_data: dict) -> str:
+        monster = self._get_monster_instance_class().from_dict(monster_data, self.config)
+        text = monster.get_detail(self.config)
+        if monster.evolves_to:
+            evo = self.config.get_item("monsters", monster.evolves_to) or {}
+            text += f"\n进化: Lv.{monster.evolution_level} → {evo.get('name', monster.evolves_to)}"
+        return text
 
     async def cmd_team(self, event: AstrMessageEvent):
         """
@@ -422,6 +439,7 @@ class MonsterHandlers:
         new_name = evo_target.get("name", "???") if evo_target else "???"
 
         # 执行进化
+        old_skills = list(monster.skills)
         evolved = monster.evolve(self.config)
         if not evolved:
             yield event.plain_result("❌ 进化失败，目标精灵数据不存在")
@@ -429,6 +447,7 @@ class MonsterHandlers:
 
         # 保存
         await self.pm.update_monster(monster)
+        learned = [s for s in monster.skills if s not in old_skills and self.config.get_item("skills", s)]
 
         yield event.plain_result(
             f"🎊 恭喜！\n"
@@ -436,6 +455,7 @@ class MonsterHandlers:
             f"{old_name} 进化成了 {monster.get_display_name()}！\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"{monster.get_summary(self.config)}"
+            + "".join(f"\n📖 学会了 {self.config.get_item('skills', s).get('name', s)}！" for s in learned)
         )
 
     async def cmd_rename(self, event: AstrMessageEvent, index: int = 0, *name_parts):
