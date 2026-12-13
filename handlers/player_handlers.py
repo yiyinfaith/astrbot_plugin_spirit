@@ -323,7 +323,7 @@ class PlayerHandlers:
         card = await self.pm.get_daily_diamonds(user_id)
         if card:
             await self.pm.add_currency(user_id, diamonds=card["value"])
-            card_line = f"🎫 钻石礼包 +{card['value']}（有效期至 {card['expires_at'][:10]}）\n"
+            card_line = f"🎫 每日钻石礼包 +{card['value']}（有效期至 {card['expires_at'][:10]}）\n"
 
         gifts = [DAILY_CHEST] + ([FESTIVAL_GIFT] if is_spring_festival(datetime.now().date()) else [])
         for gift in gifts:

@@ -84,7 +84,9 @@ class SpiritGamePlugin(Star):
         self.db = Database(self.plugin_data_path / "game.db")
         if "items" in self.game_config.upgraded_configs:
             self.db.rename_item("VIP体力药水", "大体力药水")
-            self.db.rename_item("钻石月卡", "钻石礼包")
+            self.db.rename_item("钻石月卡", "每日钻石礼包")
+            self.db.rename_item("钻石礼包小", "钻石礼包")
+            self.db.rename_item("钻石礼包大", "钻石大礼包")
         # 战斗只存在于内存，重启或重载后清掉遗留的「战斗中」标记
         self.db.clear_all_game_states()
         self._player_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()

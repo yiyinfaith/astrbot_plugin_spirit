@@ -582,7 +582,7 @@ class PlayerManager:
         
         return await self._save_buffs(user_id, buffs)
 
-    DAILY_DIAMONDS = "monthly_card"  # 钻石礼包：有效期内每天签到领钻石（键名沿用旧存档）
+    DAILY_DIAMONDS = "monthly_card"  # 每日钻石礼包：有效期内每天签到领钻石（键名沿用旧存档）
     STAMINA_CAP = "stamina_cap"
 
     async def extend_stamina_cap(self, user_id: str, bonus: int, hours: int) -> None:
@@ -604,7 +604,7 @@ class PlayerManager:
                 return
 
     async def activate_daily_diamonds(self, user_id: str, daily: int, days: int, source: str) -> str:
-        """使用或续期钻石礼包（含今天共 days 次签到），返回到期日期"""
+        """使用或续期每日钻石礼包（含今天共 days 次签到），返回到期日期"""
         buffs = await self.get_active_buffs(user_id)
         current = buffs.get(self.DAILY_DIAMONDS)
         if current:
@@ -643,7 +643,7 @@ class PlayerManager:
         return True
 
     async def get_daily_diamonds(self, user_id: str) -> Optional[Dict]:
-        """返回生效中的钻石礼包，没有则为 None"""
+        """返回生效中的每日钻石礼包，没有则为 None"""
         return (await self.get_active_buffs(user_id)).get(self.DAILY_DIAMONDS)
 
     async def remove_buff(self, user_id: str, buff_type: str) -> bool:
@@ -717,7 +717,7 @@ class PlayerManager:
                 time_str = "未知"
             
             if buff_type == self.DAILY_DIAMONDS:
-                lines.append(f"  🎫 钻石礼包 每天签到 +{value} 钻石 (剩余 {time_str})")
+                lines.append(f"  🎫 每日钻石礼包 每天签到 +{value} 钻石 (剩余 {time_str})")
             elif buff_type == self.STAMINA_CAP:
                 lines.append(f"  ⚡ 体力上限 +{value} (剩余 {time_str})")
             else:

@@ -476,9 +476,9 @@
       "skip_floor": true
     }
   },
-  "钻石礼包小": {
-    "id": "钻石礼包小",
-    "name": "钻石礼包(小)",
+  "钻石礼包": {
+    "id": "钻石礼包",
+    "name": "钻石礼包",
     "description": "打开获得10-30钻石，来自稀有宝箱",
     "type": "gift",
     "category": "gift",
@@ -495,9 +495,9 @@
     },
     "obtain_method": "rare_treasure"
   },
-  "钻石礼包大": {
-    "id": "钻石礼包大",
-    "name": "钻石礼包(大)",
+  "钻石大礼包": {
+    "id": "钻石大礼包",
+    "name": "钻石大礼包",
     "description": "打开获得50-100钻石，来自高级首领",
     "type": "gift",
     "category": "gift",
@@ -1248,9 +1248,9 @@
     },
     "obtain_method": "legendary_boss"
   },
-  "钻石礼包": {
-    "id": "钻石礼包",
-    "name": "钻石礼包",
+  "每日钻石礼包": {
+    "id": "每日钻石礼包",
+    "name": "每日钻石礼包",
     "description": "用游戏内的钻石购买，使用后每天签到额外领取30钻石，共30天",
     "type": "subscription",
     "category": "gift",

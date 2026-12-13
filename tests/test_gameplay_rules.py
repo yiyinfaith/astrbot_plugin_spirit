@@ -313,7 +313,7 @@ def test_gifts_card_exchange_and_radar(tmp_path):
         async def scenario():
             await register(plugin)
             pm = plugin.player_manager
-            for item, n in (("豪华补给箱", 1), ("钻石礼包", 2), ("神秘碎片", 19), ("探索雷达", 2), ("传送石", 2)):
+            for item, n in (("豪华补给箱", 1), ("每日钻石礼包", 2), ("神秘碎片", 19), ("探索雷达", 2), ("传送石", 2)):
                 await pm.add_item("u", item, n)
 
             async def use(name):
@@ -325,13 +325,13 @@ def test_gifts_card_exchange_and_radar(tmp_path):
             assert inv["高级精灵球"] == 20 and inv["经验糖果L"] == 5
             assert (await pm.get_player("u"))["coins"] == before + 10000
 
-            # 钻石礼包：签到发放，重复使用顺延；与名称相近的礼包互不混淆
-            assert plugin.game_config.find_item("钻石礼包")["type"] == "subscription"
-            assert plugin.game_config.find_item("钻石礼包(小)")["id"] == "钻石礼包小"
-            await use("钻石礼包")
-            assert "钻石礼包 +30" in text(await run_cmd(plugin.cmd_sign(FakeEvent("u"))))
+            # 每日钻石礼包：签到发放，重复使用顺延；与名称相近的礼包互不混淆
+            assert plugin.game_config.find_item("每日钻石礼包")["type"] == "subscription"
+            assert plugin.game_config.find_item("钻石礼包")["id"] == "钻石礼包"
+            await use("每日钻石礼包")
+            assert "每日钻石礼包 +30" in text(await run_cmd(plugin.cmd_sign(FakeEvent("u"))))
             assert (await pm.get_player("u"))["diamonds"] == 30
-            await use("钻石礼包")
+            await use("每日钻石礼包")
             last = (await pm.get_daily_diamonds("u"))["expires_at"][:10]
             assert last == (datetime.now() + timedelta(days=59)).strftime("%Y-%m-%d")
             assert (await pm.get_player("u"))["diamonds"] == 30
@@ -509,7 +509,7 @@ def test_every_item_has_a_use_and_a_source(tmp_path):
         dropped = {d["item_id"] for b in plugin.game_config.bosses.values() for d in b["rewards"]["drops"]}
         other = {
             "每日签到宝箱", "新手大礼包", "精英挑战礼包", "春节福袋",  # 签到、注册、首领、节日
-            "远古符文", "钻石礼包小", "幸运四叶草",  # 稀有宝箱
+            "远古符文", "钻石礼包", "幸运四叶草",  # 稀有宝箱
         }
         for name, item in items.items():
             assert wiki._usage(item), f"{name} 没有用途"

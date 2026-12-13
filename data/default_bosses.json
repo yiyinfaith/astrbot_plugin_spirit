@@ -161,7 +161,7 @@
         {"item_id": "神秘碎片", "amount": 4, "chance": 0.6},
         {"item_id": "经验糖果L", "amount": 2, "chance": 0.5},
         {"item_id": "星辰之沙", "amount": 1, "chance": 0.5},
-        {"item_id": "钻石礼包大", "amount": 1, "chance": 0.1}
+        {"item_id": "钻石大礼包", "amount": 1, "chance": 0.1}
       ]
     }
   },
@@ -191,7 +191,7 @@
         {"item_id": "神秘碎片", "amount": 5, "chance": 0.6},
         {"item_id": "经验糖果L", "amount": 2, "chance": 0.5},
         {"item_id": "雷神之锤碎片", "amount": 1, "chance": 0.1},
-        {"item_id": "钻石礼包大", "amount": 1, "chance": 0.1}
+        {"item_id": "钻石大礼包", "amount": 1, "chance": 0.1}
       ]
     }
   },
