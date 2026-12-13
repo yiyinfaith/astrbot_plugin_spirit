@@ -3,7 +3,7 @@
 - 注册、信息查看、治疗、排行榜等
 """
 
-from astrbot.api.event import filter, AstrMessageEvent
+from astrbot.api.event import AstrMessageEvent
 from astrbot.api import logger
 from astrbot.api.message_components import Image
 from astrbot.core.utils.session_waiter import session_waiter, SessionController, SessionFilter
@@ -18,7 +18,7 @@ from ..draw import get_help_image_bytes
 from .growth_items import is_growth_item, use_growth_item
 
 if TYPE_CHECKING:
-    from ..main import MonsterGamePlugin
+    from ..main import SpiritGamePlugin
 
 
 STAMINA_POTION_DAILY_LIMIT = 3  # 每天最多使用的体力药水数量
@@ -28,20 +28,16 @@ FESTIVAL_GIFT = "春节福袋"
 
 
 class UserSessionFilter(SessionFilter):
-    """按用户隔离的会话过滤器（同一个群里不同用户有独立会话）"""
-    
-    def __init__(self, user_id: str):
-        self.user_id = user_id
-    
+    """按发送者隔离的会话过滤器：同一个群里只接收注册者本人的回复"""
+
     def filter(self, event: AstrMessageEvent) -> str:
-        """返回 unified_msg_origin + user_id 作为会话标识符"""
-        return f"{event.unified_msg_origin}:{self.user_id}"
+        return f"spirit_starter:{event.unified_msg_origin}:{event.get_sender_id()}"
 
 
 class PlayerHandlers:
     """玩家相关指令处理器"""
 
-    def __init__(self, plugin: "MonsterGamePlugin"):
+    def __init__(self, plugin: "SpiritGamePlugin"):
         self.plugin = plugin
         self.config = plugin.game_config  # 游戏配置（精灵/技能等）
         self.pm = plugin.player_manager
@@ -58,24 +54,18 @@ class PlayerHandlers:
         指令: 精灵注册
         """
         user_id = event.get_sender_id()
-        user_name = event.get_sender_name()
+        user_name = " ".join(str(event.get_sender_name() or "").split())[:32] or user_id
 
-        exists = await self.pm.player_exists(user_id)
-        if exists:
-            monsters = await self.pm.get_monsters(user_id)
-            if monsters:
+        # 等待回复期间不能占着锁，只在读写存档时加锁
+        async with self.plugin.player_lock(user_id):
+            if await self.pm.get_monsters(user_id):
                 yield event.plain_result(
                     "🎮 你已经是训练师了！\n"
                     "发送「精灵帮助」查看所有指令"
                 )
                 return
-        else:
-            # 创建玩家（使用插件配置的最大体力值）
-            await self.pm.create_player(user_id, user_name)
-            await self.pm.update_player(user_id, {
-                "stamina": self.plugin.max_stamina,
-                "max_stamina": self.plugin.max_stamina,
-            })
+            if not await self.pm.player_exists(user_id):
+                await self.pm.create_player(user_id, user_name)
 
         yield event.plain_result(
             f"🎉 欢迎来到精灵世界，{user_name}！\n\n"
@@ -123,14 +113,22 @@ class PlayerHandlers:
                 caught_at="starter"
             )
 
-            # 添加到背包并设为队伍
-            await self.pm.add_monster(user_id, monster)
-            await self.pm.set_team(user_id, [monster.instance_id])
-
+            # 添加到背包并设为队伍；重复注册时只有第一次选择有效
             gift_line = ""
-            if self.config.get_item("items", NEWBIE_GIFT):
-                await self.pm.add_item(user_id, NEWBIE_GIFT, 1)
-                gift_line = f"🎁 获得{NEWBIE_GIFT}，发送「精灵使用 {NEWBIE_GIFT}」打开\n"
+            async with self.plugin.player_lock(user_id):
+                if await self.pm.get_monsters(user_id):
+                    await ev.send(ev.plain_result("🎮 你已经有精灵了，发送「精灵背包」查看"))
+                    controller.stop()
+                    return
+                if not await self.pm.player_exists(user_id):
+                    await ev.send(ev.plain_result("❌ 账号已被移除，请重新发送「精灵注册」"))
+                    controller.stop()
+                    return
+                await self.pm.add_monster(user_id, monster)
+                await self.pm.set_team(user_id, [monster.instance_id])
+                if self.config.get_item("items", NEWBIE_GIFT):
+                    await self.pm.add_item(user_id, NEWBIE_GIFT, 1)
+                    gift_line = f"🎁 获得{NEWBIE_GIFT}，发送「精灵使用 {NEWBIE_GIFT}」打开\n"
 
             await ev.send(ev.plain_result(
                 f"🎊 太棒了！{template['name']} 成为了你的伙伴！\n\n"
@@ -144,9 +142,10 @@ class PlayerHandlers:
             controller.stop()
 
         try:
-            await choose_starter(event, session_filter=UserSessionFilter(user_id))
+            await choose_starter(event, session_filter=UserSessionFilter())
         except TimeoutError:
-            yield event.plain_result("⏰ 选择超时啦，请重新发送「精灵注册」选择初始伙伴")
+            if not await self.pm.get_monsters(user_id):
+                yield event.plain_result("⏰ 选择超时啦，请重新发送「精灵注册」选择初始伙伴")
         finally:
             event.stop_event()
 
@@ -321,10 +320,10 @@ class PlayerHandlers:
         await self.pm.update_player(user_id, {"last_daily_reward": today})
 
         card_line = ""
-        card = await self.pm.get_monthly_card(user_id)
+        card = await self.pm.get_daily_diamonds(user_id)
         if card:
             await self.pm.add_currency(user_id, diamonds=card["value"])
-            card_line = f"🎫 月卡钻石 +{card['value']}（有效期至 {card['expires_at'][:10]}）\n"
+            card_line = f"🎫 钻石礼包 +{card['value']}（有效期至 {card['expires_at'][:10]}）\n"
 
         gifts = [DAILY_CHEST] + ([FESTIVAL_GIFT] if is_spring_festival(datetime.now().date()) else [])
         for gift in gifts:
@@ -340,8 +339,8 @@ class PlayerHandlers:
             f"⚡ 体力 +{stamina}\n"
             f"{card_line}"
             + (f"{trainer['text']}\n" if trainer.get("leveled_up") else "") +
-            f"━━━━━━━━━━━━\n"
-            f"明天继续签到有惊喜哦~"
+            "━━━━━━━━━━━━\n"
+            "明天继续签到有惊喜哦~"
         )
 
     # ==================== 商店系统 ====================
@@ -440,13 +439,7 @@ class PlayerHandlers:
             return
 
         # 查找物品（支持模糊匹配）
-        item = self.config.get_item("items", item_name)
-        if not item:
-            for k, v in self.config.items.items():
-                if item_name in k or item_name in v.get("name", ""):
-                    item = v
-                    break
-
+        item = self.config.find_item(item_name)
         if not item:
             yield event.plain_result(f"❌ 找不到物品: {item_name}")
             return
@@ -504,13 +497,7 @@ class PlayerHandlers:
             return
 
         # 查找物品
-        item = self.config.get_item("items", item_name)
-        if not item:
-            for k, v in self.config.items.items():
-                if item_name in k or item_name in v.get("name", ""):
-                    item = v
-                    break
-
+        item = self.config.find_item(item_name, await self.pm.get_inventory(user_id))
         if not item:
             yield event.plain_result(f"❌ 找不到物品: {item_name}")
             return
@@ -556,13 +543,7 @@ class PlayerHandlers:
             return
 
         # 查找物品
-        item = self.config.get_item("items", item_name)
-        if not item:
-            for k, v in self.config.items.items():
-                if item_name in k or item_name in v.get("name", ""):
-                    item = v
-                    break
-
+        item = self.config.find_item(item_name, await self.pm.get_inventory(user_id))
         if not item:
             yield event.plain_result(f"❌ 找不到物品: {item_name}")
             return
@@ -731,6 +712,7 @@ class PlayerHandlers:
             new_hp = max(1, int(max_hp * heal_percent / 100))
             monster["current_hp"] = new_hp
             monster["status"] = None
+            monster["status_turns"] = 0
             await self.pm.update_monster_from_dict(monster["instance_id"], monster)
 
             yield event.plain_result(
@@ -802,7 +784,6 @@ class PlayerHandlers:
 
         # ==================== 特殊道具 (special) ====================
         elif item_type == "special":
-            item_id = item["id"]
             monsters = await self.pm.get_monsters(user_id)
             if not monsters:
                 yield event.plain_result("❌ 你还没有精灵")
@@ -840,7 +821,7 @@ class PlayerHandlers:
 
                 text = f"⚗️ 使用了 {item['name']}！\n"
                 text += f"{monster_inst.get_display_name()} 的个体值已重置！\n"
-                text += f"━━━━━━━━━━━━\n"
+                text += "━━━━━━━━━━━━\n"
                 text += f"IV总和: {old_total} → {new_total}"
                 if improvement > 0:
                     text += f" (↑+{improvement} 🎉)"
@@ -925,14 +906,14 @@ class PlayerHandlers:
         elif item_type == "subscription":
             daily = int(effect.get("daily_diamonds", 30))
             days = int(effect.get("duration_days", 30))
-            had_card = await self.pm.get_monthly_card(user_id) is not None
+            had_card = await self.pm.get_daily_diamonds(user_id) is not None
             if not await consume():
                 yield event.plain_result(missing)
                 return
-            last_day = await self.pm.activate_monthly_card(user_id, daily, days)
+            last_day = await self.pm.activate_daily_diamonds(user_id, daily, days, item["name"])
 
             from datetime import datetime
-            text = f"🎫 激活了 {item['name']}！有效期至 {last_day}\n每天签到时额外领取 💎{daily} 钻石"
+            text = f"🎫 使用了 {item['name']}！有效期至 {last_day}\n每天签到时额外领取 💎{daily} 钻石"
             # 今天已经签到过，补发当天这份
             if player.get("last_daily_reward") == datetime.now().strftime("%Y-%m-%d") and not had_card:
                 await self.pm.add_currency(user_id, diamonds=daily)

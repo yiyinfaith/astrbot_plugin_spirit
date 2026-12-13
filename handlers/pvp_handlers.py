@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 from astrbot.api.event import AstrMessageEvent
 from astrbot.api.message_components import At, Plain
 
+from ..core.battle.constants import STRUGGLE_ID
 from ..core.battle.models import ActionType, BattleAction, BattleState
 from ..core.monster import MonsterInstance
 from .tower_handlers import full_hp_copies
@@ -140,6 +141,8 @@ class PvpHandlers:
             elif args == "拒绝":
                 del self._invites[user_id]
                 yield self._result(event, f"🙅 {player['name']} 拒绝了切磋邀请", invite.from_id)
+            elif self.plugin.player_lock(invite.from_id).locked():
+                yield event.plain_result(f"⏳ {invite.from_name} 正在进行其他操作，请稍后再发送「精灵切磋 接受」")
             else:
                 del self._invites[user_id]
                 yield await self._start(event, invite.from_id, user_id)
@@ -237,6 +240,8 @@ class PvpHandlers:
         for uid, name, team in zip(users, names, teams):
             if not team or self.plugin.battle_handlers.has_active_battle(uid):
                 return event.plain_result(f"❌ {name} 正在战斗中或队伍为空，切磋取消")
+        if self.plugin.player_lock(challenger).locked():
+            return event.plain_result(f"⏳ {names[0]} 正在进行其他操作，请重新发起切磋")
         battle = self.battle_system.create_pvp_battle(challenger, *teams)
         match = Match(battle, users, (names[0], names[1]), _place(event), time.time())
         self._matches[challenger] = self._matches[accepter] = match
@@ -298,7 +303,7 @@ class PvpHandlers:
     async def act_skill(self, event: AstrMessageEvent, match: Match, user_id: str, index: int):
         me = match.is_player(user_id)
         team, active = match.side(me)
-        skills = team[active].get("skills", [])
+        skills = team[active].get("skills") or [STRUGGLE_ID]
         error = self._turn_error(event, match, user_id, switching=False)
         if not error and not 1 <= index <= len(skills):
             error = f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵技能 1）"

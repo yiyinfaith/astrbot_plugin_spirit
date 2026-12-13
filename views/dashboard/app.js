@@ -3,7 +3,7 @@
  * 纯原生 ES Module 单页应用，通过 window.AstrBotPluginView 与插件后端通信。
  */
 
-const ASSET_VERSION = '1.0.0.20261213e';
+const ASSET_VERSION = '1.0.0.20261213f';
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const appEl = document.getElementById('app');
 const noticesEl = document.getElementById('notices');
@@ -386,7 +386,7 @@ function renderOverview() {
       <td><strong>${esc(s.name)}</strong><span class="cell-sub code">${esc(s.user_id)}</span></td>
       <td class="num">Lv.${s.level}</td>
       <td>${stateBadge(s.game_state)}</td>
-      <td>${esc(s.game_state_data?.tower_floor ? `无尽塔第 ${s.game_state_data.tower_floor} 层` : '野外战斗')}</td>
+      <td>${esc(s.game_state_data?.tower_floor ? `无尽塔第 ${s.game_state_data.tower_floor} 层` : '历练场')}</td>
       <td class="nowrap">${esc(s.updated_at || '')}</td>
       <td>
         <div class="row-actions">
@@ -944,7 +944,7 @@ function renderRulesConfig() {
           </div>
         </td>
       </tr>`).join('') || '<tr><td colspan="5" class="empty">暂无属性配置</td></tr>';
-    content = `<div class="table-wrap"><table class="table"><thead><tr><th>属性</th><th>克制（伤害加成）</th><th>弱点（受击加深）</th><th>描述</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+    content = `<div class="table-wrap"><table class="table"><thead><tr><th>属性</th><th>克制（伤害加成）</th><th>被抵抗（伤害减半）</th><th>描述</th><th>操作</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   } else {
     const rows = (d.items || []).map(w => `
       <tr>
@@ -1502,7 +1502,7 @@ function openConfigDialog(kind, item = null) {
         <div class="field"><label>图标 Emoji</label><input name="icon" value="${esc(x.icon || '✨')}" /></div>
         <div class="field"><label>主题色 HEX</label><input name="color" value="${esc(x.color || '#3C96CA')}" /></div>
         <div class="field full"><label>克制属性 ID（逗号分隔）</label><input name="strong_against" value="${esc((x.strong_against || []).join(', '))}" /></div>
-        <div class="field full"><label>弱点属性 ID（逗号分隔）</label><input name="weak_against" value="${esc((x.weak_against || []).join(', '))}" /></div>
+        <div class="field full"><label>被抵抗的属性 ID（攻击它们伤害减半，逗号分隔）</label><input name="weak_against" value="${esc((x.weak_against || []).join(', '))}" /></div>
         <div class="field full"><label>描述</label><input name="description" value="${esc(x.description || '')}" /></div>
       </div>`;
   } else if (kind === 'weathers') {

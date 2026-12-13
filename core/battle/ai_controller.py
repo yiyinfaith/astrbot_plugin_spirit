@@ -10,6 +10,7 @@ AI控制器
 import random
 from typing import Dict, List, TYPE_CHECKING
 
+from .constants import STRUGGLE_ID
 from .held_items import held_percent
 from .models import ActionType, BattleAction, BattleType
 
@@ -52,7 +53,7 @@ class AIController:
         # 获取可用技能
         skills = enemy_monster.get("skills", [])
         if not skills:
-            skills = ["struggle"]  # 默认挣扎
+            skills = [STRUGGLE_ID]
 
         # AI策略：BOSS更智能
         if battle.battle_type == BattleType.BOSS:
@@ -138,7 +139,7 @@ class AIController:
     def pick_player_skill(self, battle: "BattleState") -> str:
         """预期伤害最高的技能；没有攻击技能时随机"""
         me = battle.player_monster
-        skills = me.get("skills") or ["struggle"]
+        skills = me.get("skills") or [STRUGGLE_ID]
         damage = {s: self._expected_damage(battle, me, s) for s in skills}
         best = max(skills, key=damage.get)
         return best if damage[best] > 0 else random.choice(skills)

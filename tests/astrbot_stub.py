@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib
 import inspect
 import logging
@@ -144,6 +145,21 @@ class FakeRequest:
         return self._body if self._body is not None else default
 
 
+# 等待玩家回复的会话；插件模块只导入一次，所以放在模块级共用
+SESSIONS: Dict[str, Any] = {}
+SESSION_TIMEOUT = 0.3
+
+
+async def dispatch(event) -> bool:
+    """把消息交给等待中的会话（同真实框架：按各会话的过滤器计算标识）"""
+    for session_filter, *_ in list(SESSIONS.values()):
+        target = SESSIONS.get(session_filter.filter(event))
+        if target:
+            await target[1](target[2], event)
+            return True
+    return False
+
+
 def install_astrbot_stub(data_root: Path) -> None:
     astrbot = types.ModuleType("astrbot")
     api = types.ModuleType("astrbot.api")
@@ -221,16 +237,25 @@ def install_astrbot_stub(data_root: Path) -> None:
             return event.unified_msg_origin
 
     class _SessionController:
+        def __init__(self):
+            self.done = asyncio.Event()
+
         def keep(self, **kwargs):
             pass
 
         def stop(self):
-            pass
+            self.done.set()
 
     def _session_waiter(**kwargs):
         def decorator(fn):
             async def wrapper(event, session_filter=None):
-                return None
+                key, controller = session_filter.filter(event), _SessionController()
+                entry = SESSIONS[key] = (session_filter, fn, controller)
+                try:
+                    await asyncio.wait_for(controller.done.wait(), SESSION_TIMEOUT)
+                finally:
+                    if SESSIONS.get(key) is entry:
+                        del SESSIONS[key]
             return wrapper
         return decorator
 

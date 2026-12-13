@@ -7,7 +7,7 @@
 
 import time
 from enum import Enum
-from typing import Optional, Dict, Any, TYPE_CHECKING
+from typing import Optional, Dict, TYPE_CHECKING
 from dataclasses import dataclass, field
 from astrbot.api import logger
 

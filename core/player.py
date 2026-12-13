@@ -85,8 +85,11 @@ class PlayerManager:
         return await self.db.async_player_exists(user_id)
 
     async def create_player(self, user_id: str, name: str) -> Dict:
-        """创建新玩家"""
-        return await self.db.async_create_player(user_id, name)
+        """创建新玩家（体力按当前设置的上限给满）"""
+        player = await self.db.async_create_player(user_id, name)
+        full = {"stamina": self.MAX_STAMINA, "max_stamina": self.MAX_STAMINA}
+        await self.db.async_update_player(user_id, full)
+        return {**player, **full}
 
     async def get_player(self, user_id: str, auto_recover_stamina: bool = True) -> Optional[Dict]:
         """
@@ -357,7 +360,8 @@ class PlayerManager:
         if len(team_ids) == 0:
             return False
 
-        return await self.set_team(user_id, team_ids)
+        # 队伍上限调小后，原有队伍仍可逐只下阵
+        return await self.db.async_set_team(user_id, team_ids, max_team_size=len(team_ids))
 
     async def swap_team_position(self, user_id: str, pos1: int, pos2: int) -> bool:
         """交换队伍位置"""
@@ -578,7 +582,7 @@ class PlayerManager:
         
         return await self._save_buffs(user_id, buffs)
 
-    MONTHLY_CARD = "monthly_card"
+    DAILY_DIAMONDS = "monthly_card"  # 钻石礼包：有效期内每天签到领钻石（键名沿用旧存档）
     STAMINA_CAP = "stamina_cap"
 
     async def extend_stamina_cap(self, user_id: str, bonus: int, hours: int) -> None:
@@ -599,18 +603,18 @@ class PlayerManager:
             ):
                 return
 
-    async def activate_monthly_card(self, user_id: str, daily_diamonds: int, days: int) -> str:
-        """激活或续期钻石月卡（含今天共 days 次签到），返回到期日期"""
+    async def activate_daily_diamonds(self, user_id: str, daily: int, days: int, source: str) -> str:
+        """使用或续期钻石礼包（含今天共 days 次签到），返回到期日期"""
         buffs = await self.get_active_buffs(user_id)
-        current = buffs.get(self.MONTHLY_CARD)
+        current = buffs.get(self.DAILY_DIAMONDS)
         if current:
             last_day = datetime.strptime(current["expires_at"], "%Y-%m-%d %H:%M:%S") + timedelta(days=days)
         else:
             last_day = datetime.now() + timedelta(days=days - 1)
-        buffs[self.MONTHLY_CARD] = {
-            "value": daily_diamonds,
+        buffs[self.DAILY_DIAMONDS] = {
+            "value": daily,
             "expires_at": last_day.strftime("%Y-%m-%d 23:59:59"),
-            "source": "钻石月卡",
+            "source": source,
         }
         await self._save_buffs(user_id, buffs)
         return last_day.strftime("%Y-%m-%d")
@@ -638,9 +642,9 @@ class PlayerManager:
         await self._save_buffs(user_id, buffs)
         return True
 
-    async def get_monthly_card(self, user_id: str) -> Optional[Dict]:
-        """返回生效中的月卡，没有则为 None"""
-        return (await self.get_active_buffs(user_id)).get(self.MONTHLY_CARD)
+    async def get_daily_diamonds(self, user_id: str) -> Optional[Dict]:
+        """返回生效中的钻石礼包，没有则为 None"""
+        return (await self.get_active_buffs(user_id)).get(self.DAILY_DIAMONDS)
 
     async def remove_buff(self, user_id: str, buff_type: str) -> bool:
         """移除指定的 buff"""
@@ -712,8 +716,8 @@ class PlayerManager:
             except:
                 time_str = "未知"
             
-            if buff_type == self.MONTHLY_CARD:
-                lines.append(f"  🎫 钻石月卡 每日 +{value} (剩余 {time_str})")
+            if buff_type == self.DAILY_DIAMONDS:
+                lines.append(f"  🎫 钻石礼包 每天签到 +{value} 钻石 (剩余 {time_str})")
             elif buff_type == self.STAMINA_CAP:
                 lines.append(f"  ⚡ 体力上限 +{value} (剩余 {time_str})")
             else:

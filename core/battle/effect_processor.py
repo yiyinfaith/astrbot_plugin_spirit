@@ -111,6 +111,14 @@ class EffectProcessor:
                         messages.append(f"{attacker_name} 倒下了！")
                 continue
 
+            # 吸血按本次造成的伤害回复
+            if effect_type == "drain":
+                healed = min(int(damage * value / 100), attacker["max_hp"] - attacker["current_hp"])
+                if healed > 0:
+                    attacker["current_hp"] += healed
+                    messages.append(f"{attacker_name} 吸取了 {healed} HP！")
+                continue
+
             # 根据效果类型分发处理
             effect_messages = self._process_single_effect(
                 battle, attacker, defender, effect_type, value, effect,
@@ -183,11 +191,6 @@ class EffectProcessor:
             if msg:
                 messages.append(msg)
                 
-        # 吸血效果
-        elif effect_type == "drain":
-            attacker["_drain_percent"] = value
-            messages.append(f"{attacker_name} 的攻击将吸取生命！")
-            
         # 守护：本回合免疫对手的技能，连续使用成功率减半
         elif effect_type == "protect":
             streak = attacker.get("_protect_streak", 0)

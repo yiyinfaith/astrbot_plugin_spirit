@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any, AsyncIterator
+from weakref import WeakValueDictionary
 
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
@@ -24,6 +27,7 @@ from .webui import SpiritAdminAPI
 
 PLUGIN_NAME = "astrbot_plugin_spirit"
 PLUGIN_VERSION = "1.0.0"
+LOCK_TIMEOUT = 60  # 等待同一玩家上一条指令的最长秒数
 
 
 def _safe_int(value: Any, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
@@ -80,6 +84,10 @@ class SpiritGamePlugin(Star):
         self.db = Database(self.plugin_data_path / "game.db")
         if "items" in self.game_config.upgraded_configs:
             self.db.rename_item("VIP体力药水", "大体力药水")
+            self.db.rename_item("钻石月卡", "钻石礼包")
+        # 战斗只存在于内存，重启或重载后清掉遗留的「战斗中」标记
+        self.db.clear_all_game_states()
+        self._player_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
         self.player_manager = PlayerManager(self.db, self.game_config)
         self.battle_system = BattleSystem(self.game_config, self.player_manager)
 
@@ -231,21 +239,44 @@ class SpiritGamePlugin(Star):
             "debug_mode": self.debug_mode,
         }
 
+    def player_lock(self, user_id: str) -> asyncio.Lock:
+        """每位玩家一把锁：同一玩家的指令与后台修改依次执行，避免重复结算或互相覆盖"""
+        lock = self._player_locks.get(user_id)
+        if lock is None:
+            lock = self._player_locks[user_id] = asyncio.Lock()
+        return lock
+
     async def _guard(
-        self, event: AstrMessageEvent, gen: AsyncIterator[Any], allow_in_battle: bool = True
+        self, event: AstrMessageEvent, gen: AsyncIterator[Any], allow_in_battle: bool = True, serial: bool = True
     ) -> AsyncIterator[Any]:
-        if self.battle_handlers.auto.is_busy(event.get_sender_id()):
-            await gen.aclose()
-            yield event.plain_result("⏳ 自动战斗正在进行，请等结果出来后再操作")
+        """执行指令并统一处理排队、长文本转发与异常；serial=False 的指令自行加锁"""
+        if not serial:
+            async for item in self._run(event, gen, allow_in_battle):
+                yield item
             return
+        lock = self.player_lock(event.get_sender_id())
+        try:
+            await asyncio.wait_for(lock.acquire(), LOCK_TIMEOUT)
+        except TimeoutError:
+            yield event.plain_result("⏳ 上一条指令还没有处理完，请稍后再试")
+            return
+        try:
+            async for item in self._run(event, gen, allow_in_battle):
+                yield item
+        finally:
+            lock.release()
+
+    async def _run(
+        self, event: AstrMessageEvent, gen: AsyncIterator[Any], allow_in_battle: bool
+    ) -> AsyncIterator[Any]:
         # 战斗中的队伍数据以战斗为准，此时改动精灵会被战斗结果覆盖
         if not allow_in_battle and self.battle_handlers.has_active_battle(event.get_sender_id()):
-            await gen.aclose()
             yield event.plain_result("⚔️ 战斗中不能进行此操作，请先结束战斗或发送「精灵退出」")
             return
         try:
-            async for item in gen:
-                yield maybe_forward(event, item)
+            async with aclosing(gen):
+                async for item in gen:
+                    yield maybe_forward(event, item)
         except OverflowError:
             yield event.plain_result("❌ 输入数值过大，请缩小后重试")
         except Exception as exc:
@@ -263,7 +294,7 @@ class SpiritGamePlugin(Star):
     @filter.command("精灵注册")
     async def cmd_start(self, event: AstrMessageEvent):
         """注册成为训练师"""
-        async for result in self._guard(event, self.player_handlers.cmd_start(event)):
+        async for result in self._guard(event, self.player_handlers.cmd_start(event), serial=False):
             yield result
 
     @filter.command("精灵状态")

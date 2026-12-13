@@ -10,7 +10,7 @@ import json
 import shutil
 import asyncio
 from pathlib import Path
-from typing import Dict, Optional, Callable, List, Set
+from typing import Callable, Dict, Iterable, List, Optional, Set
 from threading import Lock
 import time
 from astrbot.api import logger
@@ -217,10 +217,14 @@ class ConfigManager:
             with open(filepath, 'r', encoding='utf-8') as f:
                 data = json.load(f)
 
-            # 自动为每个项目添加ID（使用键名）
+            # 自动为每个项目添加ID（使用键名）；捕捉参数不是条目列表，早期版本误加的 id 一并去掉
             for key, value in data.items():
-                if isinstance(value, dict) and 'id' not in value:
-                    value['id'] = key
+                if not isinstance(value, dict):
+                    continue
+                if config_name == "catch_config":
+                    value.pop('id', None)
+                else:
+                    value.setdefault('id', key)
 
             # 加载成功，从损坏列表中移除（如果之前在里面）
             self._corrupted_configs.discard(config_name)
@@ -266,7 +270,7 @@ class ConfigManager:
         # 安全检查：拒绝保存损坏的配置
         if config_name in self._corrupted_configs:
             logger.error(f"🛡️ 安全保护：配置 '{config_name}' 之前加载失败，拒绝保存以防止数据丢失")
-            logger.error(f"   请先手动修复配置文件，然后调用 reload_all() 重新加载")
+            logger.error("   请先手动修复配置文件，然后调用 reload_all() 重新加载")
             return False
         
         filename = self.CONFIG_FILES.get(config_name)
@@ -377,6 +381,17 @@ class ConfigManager:
         config = self.get(config_name)
         return config.get(item_id)
 
+    def find_item(self, text: str, owned: Iterable[str] = ()) -> Optional[Dict]:
+        """按 ID、名称、部分名称依次查找道具；只写了部分名称时优先匹配 owned 中持有的"""
+        items = self.items
+        if text in items:
+            return items[text]
+        exact = next((v for v in items.values() if v.get("name") == text), None)
+        if exact or not text:
+            return exact
+        similar = {k: v for k, v in items.items() if text in k or text in v.get("name", "")}
+        held = next((k for k in similar if k in owned), None)
+        return similar[held] if held else next(iter(similar.values()), None)
 
     def register_update_callback(self, callback: Callable):
         """

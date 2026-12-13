@@ -327,24 +327,6 @@ def test_repeat_runs_stop_for_unowned_rare_monster(tmp_path, monkeypatch):
         asyncio.run(scenario())
 
 
-def test_other_commands_wait_while_auto_battle_runs(tmp_path):
-    with game(tmp_path, NO_LOOT) as plugin:
-        async def scenario():
-            await register(plugin, level=40)
-            pm, send = plugin.player_manager, solo(plugin)
-            await pm.update_player("u", {"tower_floor": 5, "stamina": 100})
-            task = asyncio.create_task(send("精灵爬塔 3 5"))
-            while not plugin.battle_handlers.auto.is_busy("u"):
-                await asyncio.sleep(0)
-            for cmd in ("精灵退出", "精灵治疗", "精灵历练", "精灵爬塔 3 5"):
-                assert "自动战斗正在进行" in await send(cmd)
-            assert "连打 5 场，胜 5 场" in await task
-            assert (await pm.get_player("u"))["stamina"] >= 50
-            assert "自动战斗正在进行" not in await send("精灵状态")
-
-        asyncio.run(scenario())
-
-
 def test_training_ground_types_rewards_and_loot(tmp_path, monkeypatch):
     with game(tmp_path, NO_LOOT) as plugin:
         from astrbot_plugin_spirit.core import tower

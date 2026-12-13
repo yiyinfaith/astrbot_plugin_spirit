@@ -96,7 +96,7 @@ class ConnectionPool:
         
         # 清理当前线程的本地存储
         self._local.connection = None
-        logger.info(f"[ConnectionPool] 已关闭所有数据库连接")
+        logger.info("[ConnectionPool] 已关闭所有数据库连接")
     
     @property
     def active_connections(self) -> int:
@@ -465,7 +465,7 @@ class Database:
                 cursor = conn.cursor()
                 cursor.execute('''
                     UPDATE players 
-                    SET stamina = MIN(stamina + ?, max_stamina), updated_at = ?
+                    SET stamina = MAX(stamina, MIN(stamina + ?, max_stamina)), updated_at = ?
                     WHERE user_id = ?
                 ''', (amount, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), user_id))
 
@@ -645,7 +645,7 @@ class Database:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
                 cursor.execute('''
-                    INSERT OR REPLACE INTO monsters 
+                    INSERT INTO monsters 
                     (instance_id, owner_id, data, is_in_team, team_position, created_at, updated_at)
                     VALUES (?, ?, ?, 0, -1, ?, ?)
                 ''', (
@@ -665,7 +665,7 @@ class Database:
                     SELECT data, is_in_team, team_position 
                     FROM monsters 
                     WHERE owner_id = ?
-                    ORDER BY team_position DESC, created_at ASC
+                    ORDER BY is_in_team DESC, team_position ASC, created_at ASC, rowid ASC
                 ''', (owner_id,))
 
                 monsters = []
@@ -1118,6 +1118,8 @@ class Database:
                             stamina = MIN(max_stamina, MAX(0, stamina + ?)),
                             updated_at = ?
                     ''', (coins, diamonds, stamina, now))
+                if stamina < 0:  # 扣体力后从现在开始恢复，否则满体力期间的时间会立刻把它补回来
+                    cursor.execute('UPDATE players SET last_stamina_update = ?', (now,))
                 if exp != 0:
                     for row in players:
                         lv = int(row["level"])

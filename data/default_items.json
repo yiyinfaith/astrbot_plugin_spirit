@@ -1248,10 +1248,10 @@
     },
     "obtain_method": "legendary_boss"
   },
-  "钻石月卡": {
-    "id": "钻石月卡",
-    "name": "钻石月卡",
-    "description": "激活后每天可领取30钻石，持续30天",
+  "钻石礼包": {
+    "id": "钻石礼包",
+    "name": "钻石礼包",
+    "description": "用游戏内的钻石购买，使用后每天签到额外领取30钻石，共30天",
     "type": "subscription",
     "category": "gift",
     "rarity": 4,

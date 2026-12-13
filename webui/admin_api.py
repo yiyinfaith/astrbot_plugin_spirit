@@ -161,6 +161,18 @@ def _parse_json_field(value: Any, label: str, expected_type: type, default: Any)
     raise ApiError(f"{label}格式不正确")
 
 
+def _dict_list(value: Any, label: str, key: str) -> List[dict]:
+    """解析 JSON 对象数组，每项都必须含有 key"""
+    rows = _parse_json_field(value, label, list, [])
+    if not all(isinstance(row, dict) and row.get(key) for row in rows):
+        raise ApiError(f"{label}的每一项都必须是含有 {key} 的对象")
+    return rows
+
+
+def _now() -> str:
+    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
 class SpiritAdminAPI:
     """精灵世界面板管理后端接口"""
 
@@ -240,10 +252,21 @@ class SpiritAdminAPI:
     async def call(
         self, fn: Callable, query: Optional[dict] = None, body: Optional[dict] = None
     ) -> Any:
-        result = fn(query or {}, body or {})
-        if inspect.isawaitable(result):
-            result = await result
-        return to_jsonable(result)
+        async def run() -> Any:
+            result = fn(query or {}, body or {})
+            return await result if inspect.isawaitable(result) else result
+
+        # 修改某位玩家时与其游戏指令排队执行，避免互相覆盖
+        uid = _text((body or {}).get("user_id"))
+        if not uid:
+            return to_jsonable(await run())
+        async with self.p.player_lock(uid):
+            return to_jsonable(await run())
+
+    def _require_idle(self, uid: str) -> None:
+        """战斗中的精灵数据以战斗为准，此时的修改会被战斗结果覆盖"""
+        if self.p.battle_handlers.has_active_battle(uid):
+            raise ApiError("该玩家正在战斗中，请先重置其战斗状态再修改精灵")
 
     # ==================== Meta & Overview ====================
 
@@ -365,6 +388,9 @@ class SpiritAdminAPI:
         level = _int(body.get("level"), "初始等级", default=1, minimum=1, maximum=100)
         stamina = _int(body.get("stamina"), "初始体力", default=self.p.max_stamina, minimum=0, maximum=9999)
         starter_id = _text(body.get("starter_monster_id"))
+        template = self.p.game_config.get_item("monsters", starter_id) if starter_id else None
+        if starter_id and not template:
+            raise ApiError(f"精灵模板「{starter_id}」不存在")
 
         await self.p.player_manager.create_player(uid, name)
         await self.p.player_manager.update_player(
@@ -378,10 +404,7 @@ class SpiritAdminAPI:
             },
         )
 
-        if starter_id:
-            template = self.p.game_config.get_item("monsters", starter_id)
-            if not template:
-                raise ApiError(f"精灵模板「{starter_id}」不存在")
+        if template:
             monster = MonsterInstance.from_template(
                 template=template,
                 level=5,
@@ -416,6 +439,9 @@ class SpiritAdminAPI:
             ),
         }
 
+        # 调低体力后从现在开始恢复，否则满体力期间的时间会立刻把它补回来
+        if updates["stamina"] < player["stamina"]:
+            updates["last_stamina_update"] = _now()
         await self.p.player_manager.update_player(uid, updates)
 
         if _bool(body.get("reset_state")):
@@ -440,10 +466,12 @@ class SpiritAdminAPI:
         new_coins = max(0, int(player["coins"]) + coins_delta)
         new_diamonds = max(0, int(player["diamonds"]) + diamonds_delta)
         new_stamina = max(0, min(int(player["max_stamina"]), int(player["stamina"]) + stamina_delta))
-        await self.p.player_manager.update_player(
-            uid,
-            {"coins": new_coins, "diamonds": new_diamonds, "stamina": new_stamina},
-        )
+        updates = {"coins": new_coins, "diamonds": new_diamonds}
+        if stamina_delta:
+            updates["stamina"] = new_stamina
+        if stamina_delta < 0:
+            updates["last_stamina_update"] = _now()
+        await self.p.player_manager.update_player(uid, updates)
 
         if exp_delta > 0:
             await self.p.player_manager.add_exp(uid, exp_delta)
@@ -490,7 +518,7 @@ class SpiritAdminAPI:
 
         monster_rows = []
         for m in monsters:
-            nature_id = m.get("nature", "hardy")
+            nature_id = m.get("nature_id", "hardy")
             nature_name = natures_cfg.get(nature_id, {}).get("name", nature_id)
             monster_rows.append(
                 {
@@ -578,17 +606,21 @@ class SpiritAdminAPI:
     async def player_monster_update(self, _query: dict, body: dict) -> dict:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         instance_id = _text(body.get("instance_id"), "精灵实例 ID", required=True)
-        m_data = await self.p.db.async_get_monster(instance_id)
+        m_data = next(
+            (m for m in await self.p.player_manager.get_monsters(uid) if m.get("instance_id") == instance_id), None
+        )
         if not m_data:
             raise ApiError("精灵实例不存在", 404)
+        self._require_idle(uid)
 
         monster = MonsterInstance.from_dict(m_data, self.p.game_config)
         nickname = _text(body.get("nickname"), "昵称", max_len=12)
         monster.nickname = nickname
 
         new_level = _int(body.get("level"), "等级", default=monster.level, minimum=1, maximum=100)
+        old_hp = monster.current_hp
         if new_level != monster.level:
-            monster.level = new_level
+            monster.level, monster.exp = new_level, 0
             monster.recalculate_stats(self.p.game_config)
 
         if _bool(body.get("full_heal")):
@@ -596,7 +628,10 @@ class SpiritAdminAPI:
             monster.status = None
             monster.status_turns = 0
         elif not _blank(body.get("current_hp")):
-            monster.current_hp = _int(body.get("current_hp"), "当前HP", minimum=0, maximum=monster.max_hp)
+            # 血量没有改动时沿用按等级换算后的值；超过上限按上限计算
+            hp = _int(body.get("current_hp"), "当前HP", minimum=0)
+            if hp != old_hp:
+                monster.current_hp = min(hp, monster.max_hp)
 
         if _bool(body.get("clear_status")):
             monster.status = None
@@ -621,6 +656,7 @@ class SpiritAdminAPI:
         player = await self.p.db.async_get_player(uid)
         if not player:
             raise ApiError(f"玩家 {uid} 不存在", 404)
+        self._require_idle(uid)
         healed = await self.p.player_manager.heal_all_monsters(uid)
         return {"message": f"已为「{player['name']}」治疗 {healed} 只精灵"}
 
@@ -631,11 +667,13 @@ class SpiritAdminAPI:
         target = next((m for m in monsters if m.get("instance_id") == instance_id), None)
         if not target:
             raise ApiError("未找到该精灵实例", 404)
-        if target.get("_is_in_team"):
-            team = await self.p.player_manager.get_team(uid)
-            remaining = [m["instance_id"] for m in team if m["instance_id"] != instance_id]
-            await self.p.db.async_set_team(uid, remaining, max_team_size=self.p.player_manager.MAX_TEAM_SIZE)
+        self._require_idle(uid)
         await self.p.db.async_delete_monster(instance_id)
+        if target.get("_is_in_team"):
+            remaining = [m["instance_id"] for m in await self.p.player_manager.get_team(uid)]
+            await self.p.db.async_set_team(uid, remaining, max_team_size=max(1, len(remaining)))
+        if target.get("held_item"):
+            await self.p.player_manager.add_item(uid, target["held_item"], 1)
         name = target.get("nickname") or target.get("name", instance_id)
         return {"message": f"已移除精灵「{name}」"}
 
@@ -723,6 +761,8 @@ class SpiritAdminAPI:
             evo_lv = _int(data.get("evolution_level"), "进化等级", default=0, minimum=0, maximum=100)
             evolution = {"to": evo_to, "level": max(1, evo_lv)} if evo_to else None
             learnable = _parse_json_field(data.get("learnable_skills"), "升级学习技能", dict, {})
+            if not all(str(lv).isdecimal() and isinstance(s, str) and s for lv, s in learnable.items()):
+                raise ApiError('升级学习技能应为 {"等级": "技能 ID"}，如 {"15": "flame"}')
             wild = {
                 key: _int(data.get(key), label, minimum=low, maximum=high)
                 for key, label, low, high in (("wild_level", "野外出现等级", 1, 100), ("wild_weight", "野外出现权重", 0, 1000))
@@ -742,7 +782,7 @@ class SpiritAdminAPI:
             }
 
         if kind == "skills":
-            effects = _parse_json_field(data.get("effects"), "技能效果", list, [])
+            effects = _dict_list(data.get("effects"), "技能效果", "type")
             entry = {
                 "id": item_id,
                 "name": _text(data.get("name"), "名称", required=True, max_len=40),
@@ -762,7 +802,7 @@ class SpiritAdminAPI:
                 k: _int(base_stats.get(k, data.get(f"stat_{k}", 100)), f"属性 {k}", minimum=1, maximum=9999)
                 for k in STAT_KEYS
             }
-            drops = _parse_json_field(data.get("drops"), "掉落列表", list, [])
+            drops = _dict_list(data.get("drops"), "掉落列表", "item_id")
             return {
                 "id": item_id,
                 "name": _text(data.get("name"), "首领名称", required=True, max_len=40),
@@ -851,8 +891,15 @@ class SpiritAdminAPI:
         if not is_new and item_id not in existing:
             raise ApiError(f"条目「{item_id}」不存在", 404)
 
-        # 表单没有覆盖的字段（如获取方式）保留原值
-        entry = {**existing.get(item_id, {}), **self._build_config_entry(kind, item_id, payload)}
+        if kind == "items" and len(f"{item_id} {_text(payload.get('name'))}".split()) > 2:
+            raise ApiError("物品 ID 和名称不能包含空格，否则玩家无法用指令使用它")
+
+        # 表单没有覆盖的字段（如获取方式）保留原值；清空的野外设置恢复为自动
+        kept = {
+            k: v for k, v in existing.get(item_id, {}).items()
+            if not (k in ("wild_level", "wild_weight") and k in payload)
+        }
+        entry = {**kept, **self._build_config_entry(kind, item_id, payload)}
         ok = await self.p.game_config.set_item_async(kind, item_id, entry)
         if not ok:
             raise ApiError("保存配置失败，请检查数据目录权限或 JSON 文件完整性", 500)
@@ -894,7 +941,7 @@ class SpiritAdminAPI:
                 "description": _text(body.get("hp_description"))
                 or "满血时倍率为下限，血量越低越接近上限",
             },
-            "ball_multipliers": {str(k): float(v) for k, v in ball_mults.items()},
+            "ball_multipliers": {str(k): _float(v, f"{k} 倍率", minimum=0) for k, v in ball_mults.items()},
             "min_catch_rate": min_rate,
             "max_catch_rate": max_rate,
         }

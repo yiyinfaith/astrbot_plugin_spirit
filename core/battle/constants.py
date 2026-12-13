@@ -210,6 +210,12 @@ DEFAULT_SHIELD_DURATION = 3
 
 # 混乱默认持续回合
 DEFAULT_CONFUSE_DURATION = 3
+CONFUSE_FAIL_CHANCE = 0.33  # 混乱时误伤自己而无法出招的概率
+CONFUSE_DAMAGE_FRACTION = 16  # 误伤自己最大 HP 的几分之一
+
+# 没有可用技能时使用的挣扎
+STRUGGLE_ID = "struggle"
+STRUGGLE = {"name": "挣扎", "type": "normal", "category": "physical", "power": 40, "accuracy": 100}
 
 # Buff/Debuff默认持续回合
 DEFAULT_BUFF_DURATION = 3

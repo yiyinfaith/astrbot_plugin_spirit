@@ -309,7 +309,6 @@ class GameFormulas:
             (总和, 评价文字)
         """
         total = sum(ivs.values())
-        max_total = 31 * 6  # 186
 
         if total >= 180:
             return (total, "完美")

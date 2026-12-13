@@ -34,11 +34,6 @@ class AutoBattle:
         self.battles = battles
         self.config = battles.config
         self.pm = battles.pm
-        self._busy: set = set()
-
-    def is_busy(self, user_id: str) -> bool:
-        """自动战斗执行期间不处理该玩家的其他指令，避免队伍数据互相覆盖"""
-        return user_id in self._busy
 
     async def _play(self, battle) -> TurnResult:
         """一直打到战斗结束或达到回合上限"""
@@ -72,25 +67,17 @@ class AutoBattle:
 
     async def finish(self, event: AstrMessageEvent, user_id: str, umo: str, battle, state_data: dict):
         """把当前这场战斗自动打完"""
-        text = ""
-        self._busy.add(user_id)
-        try:
-            result = await self._play(battle)
-            if result.battle_ended:
-                foe = battle.enemy_monster
-                verb = "击败了" if result.winner == "player" else "败给了"
-                lines = [f"🤖 自动战斗，第 {battle.turn_count} 回合{verb} {_name(foe)} Lv.{foe.get('level', 1)}"]
-                lines += self._team_lines(battle.player_team, {})
-                lines += ["", *await self.battles.settle(user_id, umo, battle, result, state_data)]
-                text = "\n".join(lines)
-            else:
-                await self.battles.save_team(battle)
-        finally:
-            self._busy.discard(user_id)
-        if text:
+        result = await self._play(battle)
+        if result.battle_ended:
+            foe = battle.enemy_monster
+            verb = "击败了" if result.winner == "player" else "败给了"
+            lines = [f"🤖 自动战斗，第 {battle.turn_count} 回合{verb} {_name(foe)} Lv.{foe.get('level', 1)}"]
+            lines += self._team_lines(battle.player_team, {})
+            lines += ["", *await self.battles.settle(user_id, umo, battle, result, state_data)]
             await self.battles.recall_battle_message(event, user_id)
-            yield event.plain_result(text)
+            yield event.plain_result("\n".join(lines))
             return
+        await self.battles.save_team(battle)
         title = f"🤖 又打了 {TURN_LIMIT} 回合仍未分出胜负，请手动继续"
         async for resp in self.battles.send_battle_start(event, battle, title):
             yield resp
@@ -99,11 +86,7 @@ class AutoBattle:
 
     async def run_many(self, event: AstrMessageEvent, user_id: str, title: str, times: int, begin: Begin):
         """连续自动战斗，体力不足、战败或遇到珍稀精灵时提前停下"""
-        self._busy.add(user_id)
-        try:
-            summary, pending = await self._run(event, user_id, title, times, begin)
-        finally:
-            self._busy.discard(user_id)
+        summary, pending = await self._run(event, user_id, title, times, begin)
         yield event.plain_result(summary)
         if pending:
             async for resp in self.battles.send_battle_start(event, *pending):

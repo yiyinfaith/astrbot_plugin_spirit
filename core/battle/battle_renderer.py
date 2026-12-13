@@ -19,6 +19,8 @@ from .constants import (
     HP_THRESHOLD_HIGH,
     HP_THRESHOLD_LOW,
     STATUS_ICONS,
+    STRUGGLE,
+    STRUGGLE_ID,
     SEPARATOR_DOUBLE,
     SEPARATOR_SINGLE,
     SEPARATOR_LENGTH,
@@ -106,23 +108,16 @@ class BattleRenderer:
         if not player_monster:
             return "无可用技能"
 
-        skills = player_monster.get("skills", [])
-        if not skills:
-            return "无可用技能"
-
         return "\n".join(["请选择技能：", *self.get_skill_lines(player_monster)])
 
     def get_skill_lines(self, monster: Dict) -> list:
         """某只精灵的技能列表"""
         lines = []
-        for i, skill_id in enumerate(monster.get("skills", []), 1):
-            skill = self.config.get_item("skills", skill_id)
-            if skill:
-                power = skill.get("power", 0)
-                icon = (self.config.get_item("types", skill.get("type", "normal")) or {}).get("icon", "")
-                lines.append(f"{i}. {skill.get('name', skill_id)} {icon} " + (f"威力:{power}" if power > 0 else "辅助"))
-            else:
-                lines.append(f"{i}. {skill_id}")
+        for i, skill_id in enumerate(monster.get("skills") or [STRUGGLE_ID], 1):
+            skill = self.config.get_item("skills", skill_id) or STRUGGLE
+            power = skill.get("power", 0)
+            icon = (self.config.get_item("types", skill.get("type", "normal")) or {}).get("icon", "")
+            lines.append(f"{i}. {skill.get('name', skill_id)} {icon} " + (f"威力:{power}" if power > 0 else "辅助"))
         return lines
 
     def get_monster_text(self, monster: Dict, suffix: str = "") -> str:

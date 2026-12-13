@@ -28,6 +28,9 @@ from .constants import (
     FREEZE_THAW_CHANCE,
     PARALYZE_SKIP_CHANCE,
     PARALYZE_SPEED_REDUCTION,
+    CONFUSE_DAMAGE_FRACTION,
+    CONFUSE_FAIL_CHANCE,
+    STRUGGLE,
     BASE_COIN_REWARD,
     COIN_PER_LEVEL,
     BOSS_COIN_MULTIPLIER,
@@ -539,13 +542,17 @@ class BattleSystem:
             result["messages"].append(f"{defender_name} 的{defender[HELD_KEY]['name']}扭曲了时空，{attacker_name} 行动失败！")
             return result
 
-        # 获取技能数据
-        skill = self.config.get_item("skills", action.skill_id)
-        if not skill:
-            result["success"] = False
-            result["messages"].append("技能不存在！")
+        # 混乱：可能误伤自己而无法出招
+        if attacker.get("_confused") and not auto_win and random.random() < CONFUSE_FAIL_CHANCE:
+            hurt = min(attacker["current_hp"], max(1, attacker["max_hp"] // CONFUSE_DAMAGE_FRACTION))
+            attacker["current_hp"] -= hurt
+            result["messages"].append(f"{attacker_name} 陷入混乱，误伤了自己！(-{hurt})")
+            if attacker["current_hp"] <= 0:
+                result["messages"].append(f"{attacker_name} 倒下了！")
             return result
 
+        # 没有可用技能（或技能已被删除）时改用挣扎
+        skill = self.config.get_item("skills", action.skill_id) or STRUGGLE
         skill_name = skill.get("name", action.skill_id)
         result["messages"].append(f"{attacker_name} 使用了 {skill_name}！")
 
@@ -617,17 +624,6 @@ class BattleSystem:
                 extra = min(defender["current_hp"], max(1, int(damage * held_percent(attacker, "proc_damage") / 100)))
                 defender["current_hp"] -= extra
                 result["messages"].append(f"{attacker[HELD_KEY]['name']}引发雷击，追加 {extra} 点伤害！")
-
-            # 吸血效果处理
-            drain_percent = attacker.get("_drain_percent", 0)
-            if drain_percent > 0 and damage > 0:
-                drain_amount = int(damage * drain_percent / 100)
-                if drain_amount > 0:
-                    old_hp = attacker["current_hp"]
-                    attacker["current_hp"] = min(attacker["max_hp"], old_hp + drain_amount)
-                    actual_drain = attacker["current_hp"] - old_hp
-                    if actual_drain > 0:
-                        result["messages"].append(f"{attacker_name} 吸取了 {actual_drain} HP！")
 
             # 检查击倒
             if defender["current_hp"] <= 0:
@@ -801,10 +797,8 @@ class BattleSystem:
 
         # 消耗精灵球
         if self.player_manager and battle.player_id:
-            has_ball = await self.player_manager.has_item(battle.player_id, ball_id, 1)
-            if not has_ball:
-                return {"success": False, "message": f"❌ 你没有 {ball_id}！"}
-            await self.player_manager.use_item(battle.player_id, ball_id, 1)
+            if not await self.player_manager.use_item(battle.player_id, ball_id, 1):
+                return {"success": False, "message": f"❌ 你没有 {ball_config.get('name', ball_id)}！"}
 
         # 玩家增益
         buff_multiplier = 1.0

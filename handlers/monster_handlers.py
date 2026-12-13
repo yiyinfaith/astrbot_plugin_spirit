@@ -4,15 +4,14 @@
 - 所有 PlayerManager 调用均使用 await
 """
 
-from astrbot.api.event import filter, AstrMessageEvent
-from astrbot.api import logger
+from astrbot.api.event import AstrMessageEvent
 
 from typing import TYPE_CHECKING, Dict, List
 
 from ..core.encyclopedia import Encyclopedia
 
 if TYPE_CHECKING:
-    from ..main import MonsterGamePlugin
+    from ..main import SpiritGamePlugin
 
 
 LEARN_COST_PER_LEVEL = 10  # 替换技能时每级花费的金币
@@ -21,7 +20,7 @@ LEARN_COST_PER_LEVEL = 10  # 替换技能时每级花费的金币
 class MonsterHandlers:
     """精灵管理指令处理器（异步版本）"""
 
-    def __init__(self, plugin: "MonsterGamePlugin"):
+    def __init__(self, plugin: "SpiritGamePlugin"):
         self.plugin = plugin
         self.config = plugin.game_config
         self.pm = plugin.player_manager
@@ -514,7 +513,6 @@ class MonsterHandlers:
 
         old_name = monster.get_display_name()
         evo_target = self.config.get_item("monsters", monster.evolves_to)
-        new_name = evo_target.get("name", "???") if evo_target else "???"
 
         # 执行进化
         old_skills = list(monster.skills)
@@ -551,9 +549,9 @@ class MonsterHandlers:
 
         if index < 1 or index > len(monsters):
             yield event.plain_result(
-                f"❌ 请输入正确的指令格式：\n"
-                f"精灵改名 <序号> <新名字>\n"
-                f"例如: 精灵改名 1 小火龙"
+                "❌ 请输入正确的指令格式：\n"
+                "精灵改名 <序号> <新名字>\n"
+                "例如: 精灵改名 1 小火龙"
             )
             return
 

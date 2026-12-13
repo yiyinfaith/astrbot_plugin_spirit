@@ -6,7 +6,7 @@
 - 天气回合衰减
 """
 
-from typing import Dict, List, TYPE_CHECKING
+from typing import List, TYPE_CHECKING
 
 if TYPE_CHECKING:
     from .models import BattleState

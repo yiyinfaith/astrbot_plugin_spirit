@@ -12,7 +12,7 @@ from astrbot.api.event import AstrMessageEvent
 
 from ..core import tower
 from ..core.battle.item_effects import MEDICINE_TYPES, medicine_block_reason
-from ..core.battle.constants import TRAINER_EXP_PER_LEVEL
+from ..core.battle.constants import STRUGGLE_ID, TRAINER_EXP_PER_LEVEL
 from ..core.forward import KEEP_INLINE
 from ..core.formulas import GameFormulas
 from ..core.message_tracker import MessageType, get_message_tracker
@@ -124,7 +124,7 @@ class BattleHandlers:
     def has_active_battle(self, user_id: str) -> bool:
         """玩家在任意会话中是否有进行中的战斗"""
         suffix = f":{user_id}"
-        return self.auto.is_busy(user_id) or self.plugin.pvp_handlers.get_match(user_id) is not None or any(
+        return self.plugin.pvp_handlers.get_match(user_id) is not None or any(
             k.endswith(suffix) and b.is_active for k, b in self._active_battles.items()
         )
 
@@ -163,6 +163,8 @@ class BattleHandlers:
 
         state, state_data = await self.plugin.db.async_get_game_state(user_id)
         battle = self.get_active_battle(umo, user_id)
+        if not (battle and battle.is_active) and self.has_active_battle(user_id):
+            return user_id, umo, None, None, "⚔️ 你在其他会话中还有未结束的战斗，请回到那里继续，或发送「精灵退出」结束它"
         if state != "battling" or not battle or not battle.is_active:
             if state == "battling":
                 await self.plugin.db.async_clear_game_state(user_id)
@@ -329,10 +331,7 @@ class BattleHandlers:
             return
 
         player_monster = battle.player_monster
-        skills = player_monster.get("skills", [])
-        if not skills:
-            yield event.plain_result("❌ 当前出战精灵没有可用技能")
-            return
+        skills = player_monster.get("skills") or [STRUGGLE_ID]
 
         if skill_index < 1 or skill_index > len(skills):
             skill_menu = self.battle_system.get_skill_menu_text(battle)
@@ -502,13 +501,7 @@ class BattleHandlers:
             yield event.plain_result("\n".join(lines))
             return
 
-        item = self.config.get_item("items", item_name)
-        if not item:
-            for k, v in self.config.items.items():
-                if item_name in k or item_name in v.get("name", ""):
-                    item = v
-                    break
-
+        item = self.config.find_item(item_name, await self.pm.get_inventory(user_id))
         if not item:
             yield event.plain_result(f"❌ 找不到道具: {item_name}")
             return

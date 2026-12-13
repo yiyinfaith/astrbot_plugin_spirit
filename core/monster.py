@@ -6,7 +6,7 @@ import random
 import uuid
 from datetime import datetime
 from typing import Dict, List, Optional, TYPE_CHECKING
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field
 
 from .formulas import GameFormulas
 
@@ -21,7 +21,7 @@ class MonsterInstance:
     """
 
     # 唯一标识
-    instance_id: str = field(default_factory=lambda: str(uuid.uuid4())[:8])
+    instance_id: str = field(default_factory=lambda: uuid.uuid4().hex)
 
     # 模板信息
     template_id: str = ""
@@ -358,15 +358,6 @@ class MonsterInstance:
 
         # 保留原有数据
         old_nickname = self.nickname
-        old_ivs = self.ivs.copy()
-        old_evs = self.evs.copy()
-        old_friendship = self.friendship
-        old_caught_at = self.caught_at
-        old_caught_time = self.caught_time
-        old_trainer_id = self.original_trainer_id
-        old_trainer_name = self.original_trainer_name
-        old_battles_won = self.battles_won
-        old_battles_total = self.battles_total
 
         # 更新为新模板数据
         self.evolves_from = self.template_id
