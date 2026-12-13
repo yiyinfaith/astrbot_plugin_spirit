@@ -28,11 +28,6 @@ from .constants import (
     FREEZE_THAW_CHANCE,
     PARALYZE_SKIP_CHANCE,
     PARALYZE_SPEED_REDUCTION,
-    FLEE_BASE_CONSTANT,
-    FLEE_SPEED_MULTIPLIER,
-    FLEE_MIN_CHANCE,
-    FLEE_MAX_CHANCE,
-    DEFAULT_SPEED,
     BASE_COIN_REWARD,
     COIN_PER_LEVEL,
     BOSS_COIN_MULTIPLIER,
@@ -128,7 +123,6 @@ class BattleSystem:
             enemy_active_index=0,
             enemy_is_wild=True,
             weather=weather,
-            can_flee=True,
             can_catch=True,
         )
 
@@ -230,7 +224,6 @@ class BattleSystem:
             boss_config=boss_config,
             weather=forced_weather,
             weather_turns=0,  # BOSS天气永久
-            can_flee=False,
             can_catch=False,
         )
 
@@ -254,17 +247,7 @@ class BattleSystem:
         battle.turn_count += 1
         result = TurnResult(turn_number=battle.turn_count, weather=battle.weather)
 
-        # 1. 检查逃跑
-        if player_action.action_type == ActionType.FLEE:
-            flee_result = self._process_flee(battle)
-            result.messages.append(flee_result["message"])
-            if flee_result["success"]:
-                result.battle_ended = True
-                result.winner = "flee"
-                battle.is_active = False
-            return result
-
-        # 2. 检查捕捉
+        # 1. 检查捕捉
         if player_action.action_type == ActionType.CATCH:
             catch_result = await self._process_catch(battle, player_action)
             result.messages.append(catch_result["message"])
@@ -275,15 +258,15 @@ class BattleSystem:
                 battle.is_active = False
             return result
 
-        # 3. 生成敌方行动
+        # 2. 生成敌方行动
         enemy_action = self.ai_controller.generate_enemy_action(battle)
 
-        # 4. 决定行动顺序
+        # 3. 决定行动顺序
         first_action, second_action, first_is_player = self._determine_action_order(
             battle, player_action, enemy_action
         )
 
-        # 5. 执行第一个行动
+        # 4. 执行第一个行动
         first_result = self._execute_action(battle, first_action, first_is_player)
         result.messages.extend(first_result.get("messages", []))
         result.actions.append(first_result)
@@ -292,7 +275,7 @@ class BattleSystem:
         if self._check_battle_end(battle, result):
             return result
 
-        # 6. 执行第二个行动
+        # 5. 执行第二个行动
         second_result = self._execute_action(battle, second_action, not first_is_player)
         result.messages.extend(second_result.get("messages", []))
         result.actions.append(second_result)
@@ -301,7 +284,7 @@ class BattleSystem:
         if self._check_battle_end(battle, result):
             return result
 
-        # 7. 回合结束处理
+        # 6. 回合结束处理
         end_turn_messages = self._process_turn_end(battle)
         result.messages.extend(end_turn_messages)
 
@@ -635,29 +618,6 @@ class BattleSystem:
             result["messages"].append(f"{target_name} 完全恢复了！")
 
         return result
-
-    def _process_flee(self, battle: BattleState) -> Dict:
-        """处理逃跑"""
-        if not battle.can_flee:
-            return {"success": False, "message": "无法从这场战斗中逃跑！"}
-
-        player_monster = battle.player_monster
-        enemy_monster = battle.enemy_monster
-
-        if not player_monster or not enemy_monster:
-            return {"success": True, "message": "成功逃跑了！"}
-
-        # 逃跑概率 = (我方速度 * 32 / 敌方速度) + 30
-        player_speed = player_monster.get("stats", {}).get("speed", DEFAULT_SPEED)
-        enemy_speed = enemy_monster.get("stats", {}).get("speed", DEFAULT_SPEED)
-
-        flee_chance = (player_speed * FLEE_SPEED_MULTIPLIER / max(1, enemy_speed) + FLEE_BASE_CONSTANT) / 100
-        flee_chance = min(FLEE_MAX_CHANCE, max(FLEE_MIN_CHANCE, flee_chance))
-
-        if random.random() < flee_chance:
-            return {"success": True, "message": "成功逃跑了！"}
-        else:
-            return {"success": False, "message": "逃跑失败！"}
 
     async def _process_catch(self, battle: BattleState, action: BattleAction) -> Dict:
         """处理捕捉行动"""

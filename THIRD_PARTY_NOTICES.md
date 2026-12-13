@@ -13,3 +13,4 @@
 
 ## 3. 内置字体资源
 - `assets/fonts/NotoSansSC-Regular.ttf`（Google Noto Sans SC，SIL OFL 1.1）与 `assets/fonts/seguiemj.ttf`，沿用自上游项目用于跨平台一致的探索地图图片渲染。
+- `assets/fonts/DouyinSansBold.otf`（抖音美好体，SIL OFL 1.1），用于渲染 `精灵帮助` 指令帮助图片。

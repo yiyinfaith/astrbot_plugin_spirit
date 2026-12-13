@@ -1063,7 +1063,7 @@ class WorldManager:
             f"探索进度: {exp_map.explored_count}/{exp_map.get_total_cells()} ({explore_percent:.0f}%)\n"
             f"击败精灵: {exp_map.monsters_defeated}\n"
             f"发现宝箱: {exp_map.treasures_found}\n\n"
-            f"输入 '离开' 结束探索，或继续探索其他区域。"
+            f"发送「精灵退出」结束探索，或继续探索其他区域。"
         )
 
         return result
@@ -1668,7 +1668,7 @@ class MapImageRenderer:
                       fill=self.COLORS['text'], font=font)
             
             # 操作提示 - 跟随全局前缀
-            hint_text = f"发送 {action_prefix}坐标 移动，{action_prefix}精灵离开 退出"
+            hint_text = f"发送 {action_prefix}坐标 移动，{action_prefix}精灵退出 离开"
             draw.text((self.padding + 10, y + 28), hint_text,
                       fill=self.COLORS['text_dim'], font=font)
     

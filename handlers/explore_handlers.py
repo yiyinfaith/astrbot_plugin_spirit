@@ -428,7 +428,7 @@ class ExploreHandlers:
                 f"❓ 坐标超出当前地图范围: {action}\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
                 f"发送 {prefix}坐标 移动（如 {prefix}B2）\n"
-                f"发送「精灵地图」查看当前地图 | 「精灵离开」结束探索"
+                f"发送「精灵地图」查看当前地图 | 「精灵退出」结束探索"
             )
             return
         
@@ -527,38 +527,35 @@ class ExploreHandlers:
             yield result
 
 
-    async def cmd_leave(self, event: AstrMessageEvent):
+    async def cmd_exit(self, event: AstrMessageEvent):
         """
-        离开当前探索或退出当前战斗
-        指令: 精灵离开
+        退出当前战斗；不在战斗中时结算并离开探索地图
+        指令: 精灵退出
         """
         user_id = event.get_sender_id()
         umo = event.unified_msg_origin
+        state, state_data = await self.plugin.db.async_get_game_state(user_id)
 
-        # 如果正在战斗中，先安全退出战斗
-        has_battle = bool(self.battle_handlers and self.battle_handlers.get_active_battle(umo, user_id))
-        if has_battle:
-            self.battle_handlers.clear_active_battle(umo, user_id)
+        if state == "battling" or self.battle_handlers.get_active_battle(umo, user_id):
+            async for result in self.battle_handlers.exit_battle(event, user_id, state_data):
+                yield result
+            return
 
         exp_map = self.wm.get_active_map(user_id)
-        state, _ = await self.plugin.db.async_get_game_state(user_id)
-
-        if not exp_map and not has_battle and not state:
+        if not exp_map and not state:
             yield event.plain_result("❌ 你当前没有在探索或战斗中")
             return
 
         await self.plugin.db.async_clear_game_state(user_id)
-
-        if exp_map:
-            result = self.wm.complete_exploration(user_id)
-            rewards = result.get("rewards", {})
-            if rewards.get("coins", 0) > 0:
-                await self.pm.add_currency(user_id, coins=rewards["coins"])
-            if rewards.get("exp", 0) > 0:
-                await self.pm.add_exp(user_id, rewards["exp"])
-            yield event.plain_result(result["message"])
+        if not exp_map:
+            # 重启后地图已丢失，只需清理残留状态
+            yield event.plain_result("🏃 已退出探索")
             return
 
-        yield event.plain_result("🏃 已退出当前战斗状态")
-
-
+        result = self.wm.complete_exploration(user_id)
+        rewards = result.get("rewards", {})
+        if rewards.get("coins", 0) > 0:
+            await self.pm.add_currency(user_id, coins=rewards["coins"])
+        if rewards.get("exp", 0) > 0:
+            await self.pm.add_exp(user_id, rewards["exp"])
+        yield event.plain_result(result["message"])

@@ -85,21 +85,6 @@ BURN_DAMAGE_FRACTION = 16
 POISON_DAMAGE_FRACTION = 8
 
 
-# ==================== 逃跑相关 ====================
-
-# 逃跑基础概率常数
-FLEE_BASE_CONSTANT = 30
-
-# 逃跑速度系数
-FLEE_SPEED_MULTIPLIER = 32
-
-# 逃跑最小概率
-FLEE_MIN_CHANCE = 0.10
-
-# 逃跑最大概率
-FLEE_MAX_CHANCE = 0.95
-
-
 # ==================== 战斗奖励 ====================
 
 # 基础金币奖励
@@ -116,9 +101,6 @@ DEFAULT_BASE_EXP = 100
 
 
 # ==================== 默认属性值 ====================
-
-# 默认速度值
-DEFAULT_SPEED = 50
 
 # 默认HP
 DEFAULT_HP = 100

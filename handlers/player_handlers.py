@@ -5,10 +5,14 @@
 
 from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api import logger
+from astrbot.api.message_components import Image
 from astrbot.core.utils.session_waiter import session_waiter, SessionController, SessionFilter
 
 from typing import TYPE_CHECKING
+import asyncio
 import random
+
+from ..draw import get_help_image_bytes
 
 if TYPE_CHECKING:
     from ..main import MonsterGamePlugin
@@ -207,10 +211,17 @@ class PlayerHandlers:
 
     async def cmd_help(self, event: AstrMessageEvent):
         """
-        显示帮助
+        返回指令帮助图片，渲染失败时降级为纯文本
         指令: 精灵帮助
         """
         prefix = self.plugin.get_command_prefix(event)
+        try:
+            png_bytes = await asyncio.to_thread(get_help_image_bytes, prefix)
+            yield event.chain_result([Image.fromBytes(png_bytes)])
+            return
+        except Exception as e:
+            logger.warning(f"帮助图片渲染失败，降级为纯文本: {e}")
+
         help_text = (
             "🎮 精灵对战 · 指令总览\n"
             "━━━━━━━━━━━━\n\n"
@@ -236,13 +247,12 @@ class PlayerHandlers:
             f"{prefix}A1~H8 - 探索中移动到指定坐标\n"
             "精灵地图 - 查看当前探索地图\n"
             "精灵战斗 - 发起快速野外战斗\n"
-            "精灵离开 - 结算离开当前探索或退出战斗\n\n"
+            "精灵退出 - 退出当前战斗，或结算离开探索地图\n\n"
             "📌 战斗内指令\n"
-            "精灵1~4 / 精灵技能 <1~4> - 释放对应技能\n"
+            "精灵技能 <1~4> - 释放对应技能\n"
             "精灵捕捉 [精灵球名] - 查看可用球或捕捉野生精灵\n"
             "精灵道具 [物品名] - 查看或使用战斗道具\n"
-            "精灵切换 [序号] - 查看或切换出战精灵\n"
-            "精灵逃跑 - 尝试逃离当前战斗\n\n"
+            "精灵切换 [序号] - 查看或切换出战精灵\n\n"
             "📌 商店与使用\n"
             "精灵商店 [分类] - 查看商店商品\n"
             "精灵购买 <物品> [数量] - 购买道具\n"

@@ -23,7 +23,6 @@ class ActionType(Enum):
     SWITCH = "switch"       # 换精灵
     ITEM = "item"           # 使用道具
     CATCH = "catch"         # 捕捉
-    FLEE = "flee"           # 逃跑
 
 
 @dataclass
@@ -78,7 +77,7 @@ class TurnResult:
     enemy_monster_fainted: bool = False
     caught_monster: Dict = field(default_factory=dict)  # 捕获的精灵数据
     battle_ended: bool = False
-    winner: str = ""  # "player" / "enemy" / "flee" / "catch" / ""
+    winner: str = ""  # "player" / "enemy" / "catch" / ""
 
 
 @dataclass
@@ -113,7 +112,6 @@ class BattleState:
     # 战斗状态
     turn_count: int = 0
     is_active: bool = True
-    can_flee: bool = True
     can_catch: bool = True
 
     # 临时状态修正（战斗中的能力变化）

@@ -255,7 +255,7 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵帮助", alias={"精灵菜单", "精灵指令"})
     async def cmd_help(self, event: AstrMessageEvent):
-        """显示精灵对战帮助信息"""
+        """返回精灵对战指令帮助图片"""
         async for result in self._guard(event, self.player_handlers.cmd_help(event)):
             yield result
 
@@ -365,17 +365,17 @@ class SpiritGamePlugin(Star):
         async for result in self._guard(event, self.battle_handlers.cmd_battle(event)):
             yield result
 
-    @filter.command("精灵离开")
-    async def cmd_leave(self, event: AstrMessageEvent):
-        """离开当前探索或退出战斗"""
-        async for result in self._guard(event, self.explore_handlers.cmd_leave(event)):
+    @filter.command("精灵退出")
+    async def cmd_exit(self, event: AstrMessageEvent):
+        """战斗中退出当前战斗，探索中结算并离开地图"""
+        async for result in self._guard(event, self.explore_handlers.cmd_exit(event)):
             yield result
 
     # ==================== 战斗内操作指令 ====================
 
-    @filter.command("精灵技能", alias={"精灵1", "精灵2", "精灵3", "精灵4"})
+    @filter.command("精灵技能")
     async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
-        """战斗中释放对应序号的技能（可直接发 精灵1~4）"""
+        """战斗中释放对应序号（1~4）的技能"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, skill_index)):
             yield result
 
@@ -395,12 +395,6 @@ class SpiritGamePlugin(Star):
     async def cmd_battle_switch(self, event: AstrMessageEvent, position: int = 0):
         """战斗中查看或切换出战精灵"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_switch(event, position)):
-            yield result
-
-    @filter.command("精灵逃跑")
-    async def cmd_battle_flee(self, event: AstrMessageEvent):
-        """战斗中尝试逃离"""
-        async for result in self._guard(event, self.battle_handlers.cmd_battle_flee(event)):
             yield result
 
     # ==================== 商店与物品指令 ====================

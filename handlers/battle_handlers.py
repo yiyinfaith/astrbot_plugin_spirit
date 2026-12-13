@@ -1,11 +1,10 @@
 """
 战斗相关指令处理器
 - 快速野外战斗、探索触发战斗
-- 正式战斗指令：精灵技能(精灵1~4)、精灵捕捉、精灵道具、精灵切换、精灵逃跑
+- 正式战斗指令：精灵技能、精灵捕捉、精灵道具、精灵切换；退出战斗由「精灵退出」统一处理
 """
 
 import random
-import re
 from typing import Dict, Optional, Tuple, TYPE_CHECKING
 
 from astrbot.api import logger
@@ -19,8 +18,6 @@ if TYPE_CHECKING:
 
 class BattleHandlers:
     """战斗相关指令处理器"""
-
-    _SKILL_ALIAS_RE = re.compile(r"^精灵([1-4])$")
 
     def __init__(self, plugin: "SpiritGamePlugin"):
         self.plugin = plugin
@@ -140,8 +137,8 @@ class BattleHandlers:
     def _battle_hint_footer(self, prefix: str) -> str:
         return (
             "━━━━━━━━━━━━━━━━━━━━\n"
-            f"发送「{prefix}精灵1~4」放技能 | 「{prefix}精灵道具 [物品名]」用道具\n"
-            f"发送「{prefix}精灵捕捉 [球名]」捕捉 | 「{prefix}精灵切换 [序号]」换宠 | 「{prefix}精灵逃跑」逃离"
+            f"发送「{prefix}精灵技能 <1~4>」放技能 | 「{prefix}精灵道具 [物品名]」用道具\n"
+            f"发送「{prefix}精灵捕捉 [球名]」捕捉 | 「{prefix}精灵切换 [序号]」换宠 | 「{prefix}精灵退出」退出战斗"
         )
 
     async def _require_active_battle(
@@ -200,7 +197,7 @@ class BattleHandlers:
         # 检查是否正在探索中
         if self.world_manager.get_active_map(user_id):
             yield event.plain_result(
-                "🗺️ 你当前正在区域探索中，请先完成探索或发送「精灵离开」后再发起快速战斗"
+                "🗺️ 你当前正在区域探索中，请先完成探索或发送「精灵退出」后再发起快速战斗"
             )
             return
 
@@ -338,24 +335,13 @@ class BattleHandlers:
     async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
         """
         释放精灵技能
-        指令: 精灵1 / 精灵2 / 精灵3 / 精灵4 / 精灵技能 <1~4>
+        指令: 精灵技能 <1~4>
         """
         _, _, BattleAction, ActionType, _ = self._get_imports()
         user_id, umo, battle, state_data, err = await self._require_active_battle(event)
         if err:
             yield event.plain_result(err)
             return
-
-        # 兼容别名「精灵1」~「精灵4」触发时未传参的情况
-        if skill_index <= 0:
-            first_token = event.message_str.strip().split()[0] if event.message_str.strip() else ""
-            # 剥离可能残留的前缀
-            prefix = self.plugin.get_command_prefix(event)
-            if prefix and first_token.startswith(prefix):
-                first_token = first_token[len(prefix):]
-            m = self._SKILL_ALIAS_RE.match(first_token)
-            if m:
-                skill_index = int(m.group(1))
 
         player_monster = battle.player_monster
         skills = player_monster.get("skills", [])
@@ -366,7 +352,7 @@ class BattleHandlers:
         if skill_index < 1 or skill_index > len(skills):
             skill_menu = self.battle_system.get_skill_menu_text(battle)
             yield event.plain_result(
-                f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵1 或 精灵技能 1）\n\n{skill_menu}"
+                f"❌ 请输入 1 到 {len(skills)} 的技能序号（如：精灵技能 1）\n\n{skill_menu}"
             )
             return
 
@@ -601,19 +587,22 @@ class BattleHandlers:
         async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
             yield resp
 
-    async def cmd_battle_flee(self, event: AstrMessageEvent):
-        """
-        尝试逃离当前战斗
-        指令: 精灵逃跑
-        """
-        _, _, BattleAction, ActionType, _ = self._get_imports()
-        user_id, umo, battle, state_data, err = await self._require_active_battle(event)
-        if err:
-            yield event.plain_result(err)
-            return
+    async def exit_battle(self, event: AstrMessageEvent, user_id: str, state_data: dict):
+        """退出当前战斗（必定成功，由「精灵退出」调用）；探索中触发的战斗退出后回到地图"""
+        self.clear_player_battles(user_id)
+        await self._recall_battle_message(event, user_id)
 
-        battle_action = BattleAction(action_type=ActionType.FLEE, actor_id="")
-        async for resp in self._execute_turn(event, user_id, umo, battle, battle_action, state_data):
+        # 战斗前在探索且地图仍在，则回到地图，否则清空状态
+        in_map = self.world_manager.get_active_map(user_id) is not None
+        if in_map:
+            prefix = self.plugin.get_command_prefix(event)
+            yield event.plain_result(
+                f"🏃 已退出当前战斗，回到探索地图\n再次发送「{prefix}精灵退出」可结算并离开地图"
+            )
+        else:
+            yield event.plain_result("🏃 已退出当前战斗")
+
+        async for resp in self._restore_after_battle(event, user_id, state_data, in_map):
             yield resp
 
     # ==================== 回合执行与结算 ====================
@@ -663,7 +652,6 @@ class BattleHandlers:
         MonsterInstance, _, _, _, BattleType = self._get_imports()
 
         self.clear_active_battle(umo, user_id)
-        prefix = self.plugin.get_command_prefix(event)
         from_explore = state_data.get("from_explore", False)
 
         # 同步队伍血量与状态
@@ -750,10 +738,6 @@ class BattleHandlers:
                 f"{level_up_text}"
             )
 
-        elif turn_result.winner == "flee":
-            await self._recall_battle_message(event, user_id)
-            yield event.plain_result(f"{turn_messages}")
-
         elif turn_result.winner == "enemy":
             await self.pm.record_battle(user_id, is_win=False)
             await self._recall_battle_message(event, user_id)
@@ -763,7 +747,12 @@ class BattleHandlers:
                 f"发送「精灵治疗」恢复精灵"
             )
 
-        # 战斗结束后，恢复探索状态或清除状态
+        async for resp in self._restore_after_battle(event, user_id, state_data, from_explore):
+            yield resp
+
+    async def _restore_after_battle(self, event, user_id, state_data, from_explore):
+        """战斗结束或退出后，恢复探索状态或清除状态"""
+        prefix = self.plugin.get_command_prefix(event)
         if from_explore:
             exp_map = self.world_manager.get_active_map(user_id)
             if exp_map:
