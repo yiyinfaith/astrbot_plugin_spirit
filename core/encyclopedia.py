@@ -48,22 +48,28 @@ class Encyclopedia:
     def describe(self, name: str, inventory: Dict[str, int], monsters: Optional[List[Dict]] = None) -> str:
         """名称唯一（或同名）时展示资料，有多个相近名称时列出候选；monsters 为玩家自己的精灵。"""
         monsters = monsters or []
+        key = name.strip().lower()
+        nicknames = [(m.get("nickname") or "").lower() for m in monsters]
         # 昵称与自己的精灵一致时直接展示该精灵
-        own = next((i for i, m in enumerate(monsters) if m.get("nickname") == name.strip()), None)
+        own = self._prefer(monsters, [i for i, n in enumerate(nicknames) if n == key])
         if own is not None:
             return self.describe_own(monsters, own)
 
         found, is_exact = self.search(name)
-        if not found:
+        similar = [] if is_exact else [i for i, n in enumerate(nicknames) if key in n]
+        if not found and len(similar) == 1:
+            return self.describe_own(monsters, similar[0])
+        if not found and not similar:
             return (
                 f"❌ 没有找到「{name}」\n"
-                "可以填背包序号查看自己的精灵，或填精灵、道具、技能、首领的名称"
+                "可以填背包序号、精灵昵称，或精灵、道具、技能、首领的名称"
             )
-        if len(found) > 1 and not is_exact:
-            lines = [f"🔎 找到 {len(found)} 个包含「{name}」的结果：", LINE]
-            lines += [f"• {d.get('name', '???')}（{label}）" for _, label, d in found[:MAX_CANDIDATES]]
-            if len(found) > MAX_CANDIDATES:
-                lines.append(f"… 还有 {len(found) - MAX_CANDIDATES} 个，请输入更完整的名称")
+        if len(found) + len(similar) > 1 and not is_exact:
+            options = [f"• {monsters[i]['nickname']}（我的精灵，序号 {i + 1}）" for i in similar]
+            options += [f"• {d.get('name', '???')}（{label}）" for _, label, d in found]
+            lines = [f"🔎 找到 {len(options)} 个包含「{name}」的结果：", LINE, *options[:MAX_CANDIDATES]]
+            if len(options) > MAX_CANDIDATES:
+                lines.append(f"… 还有 {len(options) - MAX_CANDIDATES} 个，请输入更完整的名称")
             lines += [LINE, "💡 发送「精灵详情 完整名称」查看"]
             return "\n".join(lines)
 
@@ -86,11 +92,15 @@ class Encyclopedia:
         return "\n".join(self._monster(template, monsters, index))
 
     @staticmethod
-    def _pick_own(template: Dict, monsters: List[Dict]) -> Optional[int]:
-        """拥有多只同种精灵时，优先展示出战中、等级更高的一只"""
-        owned = [i for i, m in enumerate(monsters) if m.get("template_id") == template.get("id")]
+    def _prefer(monsters: List[Dict], indexes: List[int]) -> Optional[int]:
+        """有多只符合时，优先展示出战中、等级更高的一只"""
         return max(
-            owned, key=lambda i: (bool(monsters[i].get("_is_in_team")), monsters[i].get("level", 1)), default=None
+            indexes, key=lambda i: (bool(monsters[i].get("_is_in_team")), monsters[i].get("level", 1)), default=None
+        )
+
+    def _pick_own(self, template: Dict, monsters: List[Dict]) -> Optional[int]:
+        return self._prefer(
+            monsters, [i for i, m in enumerate(monsters) if m.get("template_id") == template.get("id")]
         )
 
     # ---------- 公共片段 ----------
@@ -165,12 +175,19 @@ class Encyclopedia:
         ]
         if others:
             lines.append(f"💡 还有同种精灵，序号 {'、'.join(others[:10])}")
+        same_name = [
+            str(i + 1) for i, x in enumerate(monsters)
+            if i != index and m.nickname and x.get("nickname") == m.nickname and str(i + 1) not in others
+        ]
+        if same_name:
+            lines.append(f"💡 还有同昵称的精灵，序号 {'、'.join(same_name[:10])}")
         return lines
 
     def _monster(self, d: Dict, monsters: List[Dict], own_index: Optional[int]) -> List[str]:
         """精灵资料：自己拥有时附上实际数据，按序号与按名称查询共用"""
         stats = d.get("base_stats") or {}
-        lines = [
+        lines = [] if own_index is not None else [f"❌ 你还没有「{d.get('name')}」，以下是图鉴资料", ""]
+        lines += [
             f"📖 {d.get('name')} {'⭐' * d.get('rarity', 3)}",
             LINE,
             d.get("description", ""),

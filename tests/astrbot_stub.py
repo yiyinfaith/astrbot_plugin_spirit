@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import importlib
+import inspect
 import logging
 import sys
 import types
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+
+
+class GreedyStr(str):
+    """与框架一致：接收其余全部文本"""
 
 
 class FakePlain:
@@ -138,6 +143,8 @@ def install_astrbot_stub(data_root: Path) -> None:
     core_mod = types.ModuleType("astrbot.core")
     core_star_mod = types.ModuleType("astrbot.core.star")
     core_filter_mod = types.ModuleType("astrbot.core.star.filter")
+    core_cmd_mod = types.ModuleType("astrbot.core.star.filter.command")
+    core_cmd_mod.GreedyStr = GreedyStr
     core_emt_mod = types.ModuleType("astrbot.core.star.filter.event_message_type")
     core_utils_mod = types.ModuleType("astrbot.core.utils")
     core_sw_mod = types.ModuleType("astrbot.core.utils.session_waiter")
@@ -239,6 +246,7 @@ def install_astrbot_stub(data_root: Path) -> None:
         ("astrbot.core", core_mod),
         ("astrbot.core.star", core_star_mod),
         ("astrbot.core.star.filter", core_filter_mod),
+        ("astrbot.core.star.filter.command", core_cmd_mod),
         ("astrbot.core.star.filter.event_message_type", core_emt_mod),
         ("astrbot.core.utils", core_utils_mod),
         ("astrbot.core.utils.session_waiter", core_sw_mod),
@@ -266,3 +274,27 @@ async def run_cmd(gen) -> List[Any]:
     async for item in gen:
         out.append(item)
     return out
+
+
+async def send_text(plugin, event, message: str) -> List[Any]:
+    """像真实框架那样按「指令 参数…」解析并执行（规则同 CommandFilter.validate_and_convert_params）"""
+    command, *params = message.split()
+    handler = next(
+        fn for fn in vars(type(plugin)).values()
+        if command == getattr(fn, "_cmd_name", None) or command in getattr(fn, "_cmd_alias", ())
+    )
+    kwargs: Dict[str, Any] = {}
+    for i, (name, p) in enumerate(list(inspect.signature(handler, eval_str=True).parameters.items())[2:]):
+        spec = p.annotation if p.default is inspect.Parameter.empty else p.default
+        if spec is GreedyStr:
+            kwargs[name] = " ".join(params[i:])
+            break
+        if i >= len(params):
+            if isinstance(spec, type):
+                raise ValueError(f"缺少参数 {name}")
+            kwargs[name] = spec
+        elif isinstance(spec, type):
+            kwargs[name] = spec(params[i])
+        else:
+            kwargs[name] = type(spec)(params[i])
+    return await run_cmd(handler(plugin, event, **kwargs))

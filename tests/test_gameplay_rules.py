@@ -9,7 +9,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from astrbot_stub import FakeEvent, load_plugin, run_cmd
+from astrbot_stub import FakeEvent, load_plugin, run_cmd, send_text
 
 
 @contextmanager
@@ -490,17 +490,16 @@ def test_detail_by_index_nickname_and_without_account(tmp_path):
             for query in ("1", "小火龙"):
                 out = text(await run_cmd(plugin.cmd_detail(FakeEvent("u"), query)))
                 assert "个体值" in out and "进化：Lv.30 → 炎魔龙" in out
-            assert "个体值" in text(await run_cmd(plugin.cmd_detail(FakeEvent("u"))))
             assert "1 到 1" in text(await run_cmd(plugin.cmd_detail(FakeEvent("u"), "9")))
             # 未注册也能查图鉴
             other = text(await run_cmd(plugin.cmd_detail(FakeEvent("x"), "烈焰龙")))
-            assert "【图鉴资料】" in other and "【我的精灵】" not in other
-            assert "还没有精灵" in text(await run_cmd(plugin.cmd_detail(FakeEvent("x"))))
+            assert "还没有「烈焰龙」" in other and "【图鉴资料】" in other and "【我的精灵】" not in other
+            assert "还没有精灵" in text(await run_cmd(plugin.cmd_detail(FakeEvent("x"), "")))
 
             # 所有资料都能正常渲染
             for kind in ("monsters", "items", "skills", "bosses"):
                 for name in plugin.game_config.get(kind):
-                    assert "❌" not in plugin.monster_handlers.encyclopedia.describe(name, {})
+                    assert "没有找到" not in plugin.monster_handlers.encyclopedia.describe(name, {})
 
         asyncio.run(scenario())
 
@@ -855,3 +854,51 @@ def test_low_hp_survives_reload_and_item_rename(tmp_path):
             assert await pm.get_inventory("u") == {"大体力药水": 3}
 
         asyncio.run(scenario())
+
+
+def test_detail_list_nickname_and_rename_through_framework_parsing(tmp_path):
+    with game(tmp_path) as plugin:
+        async def scenario():
+            await register(plugin)
+            pm = plugin.player_manager
+            await pm.add_monster("u", make(plugin, "水灵精", 12))
+            await pm.add_monster("u", make(plugin, "岩石巨人", 30))
+
+            async def send(message):
+                return text(await send_text(plugin, FakeEvent("u"), message))
+
+            assert "改名为 小 水" in await send("精灵改名 2 小  水")
+            assert "改名为 Rocky" in await send("精灵改名 3 Rocky")
+            assert "纯数字" in await send("精灵改名 2 1")
+            assert "请输入新的昵称" in await send("精灵改名 2")
+
+            # 不填：列出全部精灵，昵称后标明种类
+            out = await send("精灵详情")
+            for part in ("【我的精灵】(3/", "1. 烈焰龙 Lv.20", "2. 小 水（水灵精） Lv.12", "3. Rocky（岩石巨人）"):
+                assert part in out, out
+            assert "【我的物品】" not in out
+
+            # 昵称：带空格、不分大小写、只填一部分都可以，与序号输出一致
+            assert await send("精灵详情 小 水") == await send("精灵详情 2") == await send("精灵详情 水灵精")
+            assert await send("精灵详情 rocky") == await send("精灵详情 rock") == await send("精灵详情 3")
+
+            # 没有的精灵给出提示；完全不存在的名称提示找不到
+            out = await send("精灵详情 青叶狐")
+            assert out.startswith("❌ 你还没有「青叶狐」") and "【图鉴资料】" in out
+            assert "没有找到" in await send("精灵详情 不存在的精灵")
+
+            # 同昵称的不同精灵会互相提示
+            await send("精灵改名 3 小 水")
+            assert "还有同昵称的精灵，序号" in await send("精灵详情 小 水")
+
+        asyncio.run(scenario())
+
+
+def test_all_commands_use_parameters_supported_by_framework(tmp_path):
+    import inspect
+
+    with game(tmp_path) as plugin:
+        for fn in vars(type(plugin)).values():
+            if getattr(fn, "_cmd_name", None):
+                kinds = {p.kind for p in inspect.signature(fn).parameters.values()}
+                assert kinds == {inspect.Parameter.POSITIONAL_OR_KEYWORD}, fn._cmd_name

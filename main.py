@@ -8,6 +8,7 @@ from typing import Any, AsyncIterator
 from astrbot.api import AstrBotConfig, logger
 from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
+from astrbot.core.star.filter.command import GreedyStr
 
 from .core import BattleSystem, ConfigManager, PlayerManager, WorldManager
 from .core.forward import maybe_forward
@@ -305,8 +306,8 @@ class SpiritGamePlugin(Star):
             yield result
 
     @filter.command("精灵详情")
-    async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
-        """填序号或名称查看精灵全部资料，也可查道具、技能或首领"""
+    async def cmd_detail(self, event: AstrMessageEvent, target: GreedyStr):
+        """不填查看自己的全部精灵；填序号、名称或昵称查看详情，也可查道具、技能或首领"""
         async for result in self._guard(event, self.monster_handlers.cmd_detail(event, target)):
             yield result
 
@@ -343,9 +344,9 @@ class SpiritGamePlugin(Star):
             yield result
 
     @filter.command("精灵改名")
-    async def cmd_rename(self, event: AstrMessageEvent, index: int = 0, *name_parts):
+    async def cmd_rename(self, event: AstrMessageEvent, index: int, new_name: GreedyStr):
         """给精灵起昵称"""
-        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, index, *name_parts), allow_in_battle=False):
+        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, index, new_name), allow_in_battle=False):
             yield result
 
     @filter.command("精灵放生")

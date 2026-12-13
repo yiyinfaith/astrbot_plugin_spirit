@@ -84,6 +84,39 @@ class MonsterHandlers:
         "other": ("📦", "其他"),
     }
 
+    def _monster_list(self, monsters: List[Dict]) -> List[str]:
+        """玩家拥有的全部精灵，「精灵背包」与「精灵详情」共用"""
+        lines = [f"🐾 【我的精灵】({len(monsters)}/{self.pm.MAX_MONSTER_CAPACITY})"]
+        if not monsters:
+            lines.append("  暂无精灵，发送「精灵探索 新手森林」去捕捉吧！")
+        else:
+            for i, m in enumerate(monsters, 1):
+                species = m.get("name", "???")
+                nickname = m.get("nickname")
+                name = f"{nickname}（{species}）" if nickname and nickname != species else species
+                level = m.get("level", 1)
+                types = m.get("types", [])
+                rarity = m.get("rarity", 3)
+                current_hp = m.get("current_hp", 0)
+                max_hp = m.get("max_hp", 1)
+                is_team = m.get("_is_in_team", False)
+                status = m.get("status", "")
+
+                type_icons = ""
+                for t in types:
+                    type_config = self.config.get_item("types", t)
+                    if type_config:
+                        type_icons += type_config.get("icon", "")
+
+                team_mark = "⚔️" if is_team else "　"
+                stars = "⭐" * min(rarity, 5)
+                hp_percent = int(current_hp / max_hp * 100) if max_hp > 0 else 0
+                status_icon = self._get_status_icon(status)
+
+                lines.append(f"{team_mark}{i}. {name} Lv.{level} {type_icons} {status_icon}".rstrip())
+                lines.append(f"　　HP:{hp_percent}% {stars}")
+        return lines
+
     async def cmd_bag(self, event: AstrMessageEvent, category: str = ""):
         """
         查看精灵背包（一页看全货币、精灵与道具，支持按「精灵」或「物品」筛选）
@@ -134,34 +167,7 @@ class MonsterHandlers:
         ]
 
         if show_monsters:
-            lines.append("")
-            lines.append(f"🐾 【我的精灵】({len(monsters)}/{self.pm.MAX_MONSTER_CAPACITY})")
-            if not monsters:
-                lines.append("  暂无精灵，发送「精灵探索 新手森林」去捕捉吧！")
-            else:
-                for i, m in enumerate(monsters, 1):
-                    name = m.get("nickname") or m.get("name", "???")
-                    level = m.get("level", 1)
-                    types = m.get("types", [])
-                    rarity = m.get("rarity", 3)
-                    current_hp = m.get("current_hp", 0)
-                    max_hp = m.get("max_hp", 1)
-                    is_team = m.get("_is_in_team", False)
-                    status = m.get("status", "")
-
-                    type_icons = ""
-                    for t in types:
-                        type_config = self.config.get_item("types", t)
-                        if type_config:
-                            type_icons += type_config.get("icon", "")
-
-                    team_mark = "⚔️" if is_team else "　"
-                    stars = "⭐" * min(rarity, 5)
-                    hp_percent = int(current_hp / max_hp * 100) if max_hp > 0 else 0
-                    status_icon = self._get_status_icon(status)
-
-                    lines.append(f"{team_mark}{i}. {name} Lv.{level} {type_icons} {status_icon}".rstrip())
-                    lines.append(f"　　HP:{hp_percent}% {stars}")
+            lines += ["", *self._monster_list(monsters)]
 
         if show_items:
             lines.append("")
@@ -184,7 +190,7 @@ class MonsterHandlers:
         lines.append("")
         lines.append("━━━━━━━━━━━━━━━━━━━━")
         if show_monsters:
-            lines.append("⚔️=出战中 | 精灵详情 <序号或名称> | 精灵上阵 <序号>")
+            lines.append("⚔️=出战中 | 精灵详情 <序号|名称|昵称> | 精灵上阵 <序号>")
         if show_items:
             lines.append("💡 精灵使用 <物品名> [精灵序号] | 精灵出售 <物品名> [数量]")
         if show_monsters and show_items:
@@ -192,14 +198,23 @@ class MonsterHandlers:
 
         yield event.plain_result("\n".join(lines))
 
-    async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
+    async def cmd_detail(self, event: AstrMessageEvent, target: str = ""):
         """
-        填序号或名称查看精灵的全部资料（两种写法输出一致），填名称还可查道具、技能与首领
-        指令: 精灵详情 [序号|名称]
+        不填时列出自己的全部精灵；填序号、名称或昵称查看全部资料（输出一致），还可查道具、技能与首领
+        指令: 精灵详情 [序号|名称|昵称]
         """
         user_id = event.get_sender_id()
-        target = str(target).strip() or "1"
+        target = str(target).strip()
         monsters = await self.pm.get_monsters(user_id)
+
+        if not target and monsters:
+            lines = self._monster_list(monsters)
+            lines += ["", "━━━━━━━━━━━━━━━━━━━━", "⚔️=出战中 | 发送「精灵详情 <序号|名称|昵称>」查看全部资料"]
+            yield event.plain_result("\n".join(lines))
+            return
+        if not target:
+            yield event.plain_result("📦 你还没有精灵\n💡 也可以发送「精灵详情 名称」查询精灵、道具、技能或首领资料")
+            return
 
         try:
             index = int(target)
@@ -209,7 +224,7 @@ class MonsterHandlers:
             return
 
         if not monsters:
-            yield event.plain_result("📦 你还没有精灵\n💡 也可以发送「精灵详情 名称」查询精灵、道具、技能或首领资料")
+            yield event.plain_result("📦 你还没有精灵")
             return
         if index < 1 or index > len(monsters):
             yield event.plain_result(f"❌ 请输入 1 到 {len(monsters)} 之间的序号，或填写精灵、道具等名称")
@@ -521,7 +536,7 @@ class MonsterHandlers:
             + "".join(f"\n📖 学会了 {self.config.get_item('skills', s).get('name', s)}！" for s in learned)
         )
 
-    async def cmd_rename(self, event: AstrMessageEvent, index: int = 0, *name_parts):
+    async def cmd_rename(self, event: AstrMessageEvent, index: int = 0, new_name: str = ""):
         """
         给精灵起昵称
         指令: /精灵 改名 [序号] [新名字]
@@ -542,13 +557,17 @@ class MonsterHandlers:
             )
             return
 
-        new_name = " ".join(name_parts).strip()
+        new_name = " ".join(str(new_name).split())
         if not new_name:
             yield event.plain_result("❌ 请输入新的昵称")
             return
 
         if len(new_name) > 12:
             yield event.plain_result("❌ 昵称最长12个字符")
+            return
+
+        if new_name.isdecimal():
+            yield event.plain_result("❌ 昵称不能是纯数字，会和背包序号混淆")
             return
 
         monster_data = monsters[index - 1]
