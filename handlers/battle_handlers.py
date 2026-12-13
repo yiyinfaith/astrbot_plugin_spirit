@@ -16,6 +16,7 @@ from ..core.forward import KEEP_INLINE
 from ..core.message_tracker import MessageType, get_message_tracker
 
 if TYPE_CHECKING:
+    from ..core.battle.models import BattleState
     from ..main import SpiritGamePlugin
 
 

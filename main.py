@@ -344,9 +344,10 @@ class SpiritGamePlugin(Star):
             yield result
 
     @filter.command("精灵改名")
-    async def cmd_rename(self, event: AstrMessageEvent, index: int, new_name: GreedyStr):
+    async def cmd_rename(self, event: AstrMessageEvent, args: GreedyStr):
         """给精灵起昵称"""
-        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, index, new_name), allow_in_battle=False):
+        index, _, new_name = args.partition(" ")
+        async for result in self._guard(event, self.monster_handlers.cmd_rename(event, _safe_int(index, 0), new_name), allow_in_battle=False):
             yield result
 
     @filter.command("精灵放生")

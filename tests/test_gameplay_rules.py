@@ -486,7 +486,7 @@ def test_detail_by_index_nickname_and_without_account(tmp_path):
     with game(tmp_path) as plugin:
         async def scenario():
             await register(plugin)
-            await run_cmd(plugin.cmd_rename(FakeEvent("u"), 1, "小火龙"))
+            await run_cmd(plugin.cmd_rename(FakeEvent("u"), "1 小火龙"))
             for query in ("1", "小火龙"):
                 out = text(await run_cmd(plugin.cmd_detail(FakeEvent("u"), query)))
                 assert "个体值" in out and "进化：Lv.30 → 炎魔龙" in out
@@ -510,7 +510,7 @@ def test_detail_is_identical_for_index_name_and_nickname(tmp_path):
             await register(plugin)
             pm = plugin.player_manager
             await pm.add_monster("u", make(plugin, "水灵精", 12))
-            await run_cmd(plugin.cmd_rename(FakeEvent("u"), 2, "小水"))
+            await run_cmd(plugin.cmd_rename(FakeEvent("u"), "2 小水"))
 
             async def detail(query):
                 return text(await run_cmd(plugin.cmd_detail(FakeEvent("u"), query)))
@@ -871,6 +871,8 @@ def test_detail_list_nickname_and_rename_through_framework_parsing(tmp_path):
             assert "改名为 Rocky" in await send("精灵改名 3 Rocky")
             assert "纯数字" in await send("精灵改名 2 1")
             assert "请输入新的昵称" in await send("精灵改名 2")
+            assert "精灵改名 <序号> <新名字>" in await send("精灵改名")
+            assert "精灵改名 <序号> <新名字>" in await send("精灵改名 烈焰龙 小火")
 
             # 不填：列出全部精灵，昵称后标明种类
             out = await send("精灵详情")

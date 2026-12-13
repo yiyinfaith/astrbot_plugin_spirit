@@ -766,11 +766,6 @@ class WorldManager:
         """设置玩家活跃地图"""
         self._active_maps[player_id] = exp_map
 
-    def clear_active_map(self, player_id: str):
-        """清除玩家活跃地图"""
-        if player_id in self._active_maps:
-            del self._active_maps[player_id]
-
     def parse_coordinate(self, coord_str: str, exp_map: ExplorationMap) -> Optional[Tuple[int, int]]:
         """
         解析坐标字符串
