@@ -1,11 +1,13 @@
-"""按名称查询精灵图鉴、道具、技能与首领资料，供「精灵详情 <名称>」使用。"""
+"""「精灵详情」的全部输出：精灵（含玩家自己的个体）、道具、技能与首领资料。"""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Dict, List, Tuple
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 from .battle.constants import STAT_NAMES_CN, STAT_STAGE_MAX, STATUS_ALIASES, STATUS_NAMES_CN
+from .battle.held_items import describe_equip, get_equip_spec
 from .formulas import GameFormulas
+from .monster import MonsterInstance
 
 if TYPE_CHECKING:
     from .config_manager import ConfigManager
@@ -13,6 +15,8 @@ if TYPE_CHECKING:
 LINE = "━━━━━━━━━━━━━━━━━━━━"
 KINDS = (("monsters", "精灵"), ("items", "道具"), ("skills", "技能"), ("bosses", "首领"))
 MAX_CANDIDATES = 12
+
+OBTAIN_NAMES = {"rare_treasure": "探索中的稀有宝箱"}
 
 CATEGORY_NAMES = {"physical": "物理", "special": "特殊", "status": "变化"}
 
@@ -41,8 +45,14 @@ class Encyclopedia:
                     partial.append((kind, label, data))
         return (exact, True) if exact else (partial, False)
 
-    def describe(self, name: str, inventory: Dict[str, int]) -> str:
-        """名称唯一（或同名）时展示资料，有多个相近名称时列出候选。"""
+    def describe(self, name: str, inventory: Dict[str, int], monsters: Optional[List[Dict]] = None) -> str:
+        """名称唯一（或同名）时展示资料，有多个相近名称时列出候选；monsters 为玩家自己的精灵。"""
+        monsters = monsters or []
+        # 昵称与自己的精灵一致时直接展示该精灵
+        own = next((i for i, m in enumerate(monsters) if m.get("nickname") == name.strip()), None)
+        if own is not None:
+            return self.describe_own(monsters, own)
+
         found, is_exact = self.search(name)
         if not found:
             return (
@@ -58,12 +68,30 @@ class Encyclopedia:
             return "\n".join(lines)
 
         renderers = {
-            "monsters": self._monster,
+            "monsters": lambda d: self._monster(d, monsters, self._pick_own(d, monsters)),
             "items": lambda d: self._item(d, inventory),
             "skills": self._skill,
             "bosses": self._boss,
         }
         return "\n\n".join("\n".join(renderers[kind](data)) for kind, _, data in found)
+
+    def describe_own(self, monsters: List[Dict], index: int) -> str:
+        """按背包位置（从 0 开始）展示自己的精灵，内容与按名称查询完全一致。"""
+        data = monsters[index]
+        template = self.config.get_item("monsters", data.get("template_id", "")) or {
+            "id": data.get("template_id"), "name": data.get("name"), "rarity": data.get("rarity", 3),
+            "types": data.get("types", []), "description": data.get("description", ""),
+            "base_stats": data.get("base_stats", {}),
+        }
+        return "\n".join(self._monster(template, monsters, index))
+
+    @staticmethod
+    def _pick_own(template: Dict, monsters: List[Dict]) -> Optional[int]:
+        """拥有多只同种精灵时，优先展示出战中、等级更高的一只"""
+        owned = [i for i, m in enumerate(monsters) if m.get("template_id") == template.get("id")]
+        return max(
+            owned, key=lambda i: (bool(monsters[i].get("_is_in_team")), monsters[i].get("level", 1)), default=None
+        )
 
     # ---------- 公共片段 ----------
 
@@ -72,6 +100,8 @@ class Encyclopedia:
 
     def _types(self, types: List[str]) -> str:
         chart = self.config.types
+        if types == ["normal"]:
+            return "普通"
         return " ".join(f"{chart.get(t, {}).get('icon', '')}{chart.get(t, {}).get('name', t)}" for t in types)
 
     def _matchups(self, types: List[str]) -> str:
@@ -98,14 +128,57 @@ class Encyclopedia:
 
     # ---------- 各类资料 ----------
 
-    def _monster(self, d: Dict) -> List[str]:
+    def _own_monster(self, monsters: List[Dict], index: int) -> List[str]:
+        """玩家自己这只精灵的实际数据"""
+        m = MonsterInstance.from_dict(monsters[index], self.config)
+        nature = self.config.get_item("natures", m.nature_id) or {}
+        iv_total, iv_rating = GameFormulas.get_iv_rating(m.ivs)
+        status = f" {STATUS_NAMES_CN.get(m.status, m.status)}" if m.status else ""
+        nickname = f"「{m.nickname}」" if m.nickname else ""
+        lines = [
+            "",
+            f"【我的精灵】{nickname}序号 {index + 1} | Lv.{m.level}"
+            + (" | 出战中" if monsters[index].get("_is_in_team") else ""),
+            f"HP {m.get_hp_bar()} {m.current_hp}/{m.max_hp}{status}",
+            f"攻击 {m.stats.get('attack', 0)} | 防御 {m.stats.get('defense', 0)} | 速度 {m.stats.get('speed', 0)}",
+            f"特攻 {m.stats.get('sp_attack', 0)} | 特防 {m.stats.get('sp_defense', 0)}",
+            f"性格：{nature.get('name', m.nature_id)}" + (f"（{nature['description']}）" if nature.get("description") else ""),
+            f"个体值：{iv_total}/186 [{iv_rating}] | 努力值：{m.get_ev_total()}/{m.EV_TOTAL_MAX}",
+            "经验：已满级" if m.level >= 100 else f"经验：{m.exp}/{GameFormulas.calculate_exp_required(m.level)}",
+        ]
+        held = self.config.get_item("items", m.held_item or "")
+        if held:
+            effect = describe_equip(get_equip_spec(held), self.config.types, m.equip_level)
+            lines.append(f"装备：{held.get('name')} +{m.equip_level}（{effect}）")
+        else:
+            lines.append("装备：无" + (f"（装备位 +{m.equip_level}）" if m.equip_level else ""))
+        lines.append("技能：")
+        for i, skill_id in enumerate(m.skills, 1):
+            skill = self.config.get_item("skills", skill_id) or {"name": skill_id}
+            power = f"威力 {skill['power']}" if skill.get("power") else "辅助"
+            lines.append(f"  {i}. {skill.get('name', skill_id)} {self._types([skill.get('type', 'normal')])} {power}")
+        if m.get_learnable_skills(self.config):
+            lines.append(f"💡 有可学习的技能，发送「精灵学习 {index + 1}」查看")
+        others = [
+            str(i + 1) for i, x in enumerate(monsters)
+            if i != index and x.get("template_id") == monsters[index].get("template_id")
+        ]
+        if others:
+            lines.append(f"💡 还有同种精灵，序号 {'、'.join(others[:10])}")
+        return lines
+
+    def _monster(self, d: Dict, monsters: List[Dict], own_index: Optional[int]) -> List[str]:
+        """精灵资料：自己拥有时附上实际数据，按序号与按名称查询共用"""
         stats = d.get("base_stats") or {}
         lines = [
-            f"📖 精灵图鉴 · {d.get('name')} {'⭐' * d.get('rarity', 3)}",
+            f"📖 {d.get('name')} {'⭐' * d.get('rarity', 3)}",
             LINE,
             d.get("description", ""),
             f"属性：{self._types(d.get('types', []))}",
             f"受击：{self._matchups(d.get('types', []))}",
+            *(self._own_monster(monsters, own_index) if own_index is not None else []),
+            "",
+            "【图鉴资料】",
             f"种族值（合计 {sum(stats.values())}）：",
             *self._stats(stats),
             "初始技能：" + "、".join(self._name("skills", s) for s in d.get("skills", [])),
@@ -145,11 +218,15 @@ class Encyclopedia:
                 b.get("name", bid) for bid, b in self.config.bosses.items()
                 if any(x.get("item_id") == d.get("id") for x in (b.get("rewards") or {}).get("drops", []))
             ]
-            lines.append("商店不出售" + (f"，掉落自 {'、'.join(bosses)}" if bosses else ""))
+            source = OBTAIN_NAMES.get(d.get("obtain_method"), "")
+            lines.append("商店不出售" + (f"，来自{source}" if source else "") + (f"，掉落自 {'、'.join(bosses)}" if bosses else ""))
         can_sell = d.get("sellable") and d.get("sell_price", 0) > 0
         lines.append(f"回收：💰{d['sell_price']}" if can_sell else "不可出售")
         lines.append(f"当前持有：{inventory.get(d.get('id'), 0)} 个")
 
+        equip = describe_equip(get_equip_spec(d), self.config.types)
+        if equip:
+            lines.append(f"携带效果：{equip}")
         usage = self._usage(d)
         if usage:
             lines.append(f"💡 {usage}")
@@ -158,13 +235,21 @@ class Encyclopedia:
     @staticmethod
     def _usage(d: Dict) -> str:
         name, kind, effect = d.get("name"), d.get("type"), d.get("effect") or {}
+        if effect.get("equip"):
+            return f"发送「精灵使用 {name} <精灵序号>」携带；用魔力结晶可强化装备位"
+        if effect.get("train_cost"):
+            return f"发送「精灵使用 {name} <精灵序号> <生命|攻击|防御|特攻|特防|速度>」"
+        if effect.get("passive_luck"):
+            return "放在背包里自动生效"
         if kind == "capture":
             return f"战斗中发送「精灵捕捉 {name}」"
         if effect.get("battle_buff"):
             return f"战斗中发送「精灵道具 {name}」"
         if kind in ("heal", "cure_status", "full_restore"):
             return f"「精灵使用 {name} <精灵序号>」，战斗中用「精灵道具 {name}」"
-        if kind in ("revive", "exp", "special"):
+        if "技能遗忘" in (name or "") or effect.get("forget_skill"):
+            return f"发送「精灵使用 {name} <精灵序号> [技能位置]」"
+        if kind in ("revive", "exp", "special", "evolution") or effect.get("enhance_cost") or effect.get("reroll_nature"):
             return f"发送「精灵使用 {name} <精灵序号>」"
         if kind in ("stamina", "buff", "tool", "gift", "subscription") or effect.get("exchange_count"):
             return f"发送「精灵使用 {name}」"

@@ -785,6 +785,7 @@ class SpiritAdminAPI:
                 "unlock_requires": unlock_requires,
                 "wild_monsters": wild_monsters,
                 "events": _str_list(data.get("events")),
+                "weather_pool": _parse_json_field(data.get("weather_pool"), "天气权重", list, []),
                 "boss": _text(data.get("boss")) or None,
             }
 
@@ -864,6 +865,7 @@ class SpiritAdminAPI:
                 "effects": effects,
                 "dot_damage": _int(data.get("dot_damage"), "每回合扣血(%)", default=0, minimum=0, maximum=50),
                 "dot_immune_types": _str_list(data.get("dot_immune_types")),
+                "prevent_status": _str_list(data.get("prevent_status")),
             }
 
         raise ApiError(f"不支持编辑配置分类：{kind}")
@@ -882,7 +884,8 @@ class SpiritAdminAPI:
         if not is_new and item_id not in existing:
             raise ApiError(f"条目「{item_id}」不存在", 404)
 
-        entry = self._build_config_entry(kind, item_id, payload)
+        # 表单没有覆盖的字段（如获取方式）保留原值
+        entry = {**existing.get(item_id, {}), **self._build_config_entry(kind, item_id, payload)}
         ok = await self.p.game_config.set_item_async(kind, item_id, entry)
         if not ok:
             raise ApiError("保存配置失败，请检查数据目录权限或 JSON 文件完整性", 500)

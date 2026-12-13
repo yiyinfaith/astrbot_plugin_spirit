@@ -14,7 +14,10 @@
       {"monster_id": "小电鼠", "weight": 10}
     ],
     "events": ["treasure_chest", "healing_spring"],
-    "boss": "森林守护者"
+    "boss": "森林守护者",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 100}
+    ]
   },
   "翠绿草原": {
     "name": "翠绿草原",
@@ -31,7 +34,12 @@
       {"monster_id": "星光蝶", "weight": 20}
     ],
     "events": ["treasure_chest", "healing_spring", "rare_monster"],
-    "boss": null
+    "boss": null,
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 70},
+      {"weather_id": "sunny", "weight": 20},
+      {"weather_id": "rain", "weight": 10}
+    ]
   },
   "烈焰火山": {
     "name": "烈焰火山",
@@ -48,7 +56,11 @@
       {"monster_id": "炎魔龙", "weight": 10}
     ],
     "events": ["treasure_chest", "lava_trap"],
-    "boss": "炎龙之王"
+    "boss": "炎龙之王",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 60},
+      {"weather_id": "sunny", "weight": 40}
+    ]
   },
   "冰霜雪原": {
     "name": "冰霜雪原",
@@ -64,7 +76,11 @@
       {"monster_id": "水灵精", "weight": 15}
     ],
     "events": ["treasure_chest", "blizzard", "frozen_treasure"],
-    "boss": "冰霜女王"
+    "boss": "冰霜女王",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 65},
+      {"weather_id": "hail", "weight": 35}
+    ]
   },
   "深海秘境": {
     "name": "深海秘境",
@@ -81,7 +97,11 @@
       {"monster_id": "海皇龙", "weight": 10}
     ],
     "events": ["treasure_chest", "whirlpool"],
-    "boss": "深海霸主"
+    "boss": "深海霸主",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 50},
+      {"weather_id": "rain", "weight": 50}
+    ]
   },
   "雷霆平原": {
     "name": "雷霆平原",
@@ -98,7 +118,12 @@
       {"monster_id": "雷神狼王", "weight": 5}
     ],
     "events": ["treasure_chest", "lightning_strike"],
-    "boss": "雷神"
+    "boss": "雷神",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 50},
+      {"weather_id": "thunder_field", "weight": 35},
+      {"weather_id": "rain", "weight": 15}
+    ]
   },
   "圣光神殿": {
     "name": "圣光神殿",
@@ -114,7 +139,11 @@
       {"monster_id": "雷暴鹰", "weight": 15}
     ],
     "events": ["treasure_chest", "holy_blessing", "rare_monster"],
-    "boss": "圣光天使"
+    "boss": "圣光天使",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 80},
+      {"weather_id": "sunny", "weight": 20}
+    ]
   },
   "熔岩地狱": {
     "name": "熔岩地狱",
@@ -130,7 +159,12 @@
       {"monster_id": "岩石巨人", "weight": 20}
     ],
     "events": ["treasure_chest", "lava_trap", "volcanic_eruption"],
-    "boss": "地狱炎魔"
+    "boss": "地狱炎魔",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 50},
+      {"weather_id": "sunny", "weight": 35},
+      {"weather_id": "sandstorm", "weight": 15}
+    ]
   },
   "迷雾沼泽": {
     "name": "迷雾沼泽",
@@ -147,7 +181,12 @@
       {"monster_id": "暗影魔", "weight": 10}
     ],
     "events": ["treasure_chest", "poison_trap", "hidden_treasure"],
-    "boss": "沼泽巨兽"
+    "boss": "沼泽巨兽",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 50},
+      {"weather_id": "rain", "weight": 30},
+      {"weather_id": "dark_fog", "weight": 20}
+    ]
   },
   "暗影深渊": {
     "name": "暗影深渊",
@@ -164,7 +203,11 @@
       {"monster_id": "幽暗水母", "weight": 5}
     ],
     "events": ["treasure_chest", "dark_trap", "rare_monster"],
-    "boss": "深渊领主"
+    "boss": "深渊领主",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 55},
+      {"weather_id": "dark_fog", "weight": 45}
+    ]
   },
   "天空之城": {
     "name": "天空之城",
@@ -181,7 +224,12 @@
       {"monster_id": "海皇龙", "weight": 5}
     ],
     "events": ["treasure_chest", "divine_blessing", "legendary_encounter"],
-    "boss": "天空之王"
+    "boss": "天空之王",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 55},
+      {"weather_id": "thunder_field", "weight": 30},
+      {"weather_id": "hail", "weight": 15}
+    ]
   },
   "混沌裂隙": {
     "name": "混沌裂隙",
@@ -198,7 +246,13 @@
       {"monster_id": "光明鸟", "weight": 20}
     ],
     "events": ["treasure_chest", "chaos_storm", "legendary_encounter", "rare_monster"],
-    "boss": "混沌之主"
+    "boss": "混沌之主",
+    "weather_pool": [
+      {"weather_id": "clear", "weight": 45},
+      {"weather_id": "dark_fog", "weight": 20},
+      {"weather_id": "thunder_field", "weight": 15},
+      {"weather_id": "sandstorm", "weight": 10},
+      {"weather_id": "hail", "weight": 10}
+    ]
   }
 }
-

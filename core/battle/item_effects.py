@@ -3,6 +3,7 @@
 from typing import Dict, List
 
 from .constants import STATUS_ALIASES, STATUS_NAMES_CN
+from .held_items import HELD_KEY
 
 # 战斗强化剂 battle_buff -> 生效的属性
 BATTLE_BUFF_STATS: Dict[str, List[str]] = {
@@ -24,9 +25,9 @@ def strip_battle_temps(monster: Dict) -> Dict:
 
 
 def clear_field_effects(monster: Dict) -> None:
-    """换下场时清除技能附加的临时效果；战斗强化剂本场有效，予以保留。"""
+    """换下场时清除技能附加的临时效果；战斗强化剂与携带装备本场有效，予以保留。"""
     for key in [k for k in monster if k.startswith("_")]:
-        if key not in _PERSISTENT_KEYS and not key.startswith("_item_buff_"):
+        if key not in _PERSISTENT_KEYS and not key.startswith(("_item_buff_", HELD_KEY)):
             del monster[key]
 
 

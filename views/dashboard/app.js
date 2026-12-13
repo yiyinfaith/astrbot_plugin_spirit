@@ -46,6 +46,7 @@ const ITEM_TYPE_LABELS = {
   heal: '治疗药水',
   revive: '复活道具',
   evolution: '进化石',
+  equipment: '携带装备',
   stamina: '体力补给',
   exp: '经验糖果',
   buff: '增益道具',
@@ -1497,6 +1498,7 @@ function openConfigDialog(kind, item = null) {
         </div>
         <div class="field full"><label>区域事件（逗号分隔）</label><input name="events" value="${esc((x.events || []).join(', '))}" /></div>
         <div class="field full"><label>野生精灵权重 JSON 数组</label><textarea class="mono" name="wild_monsters" rows="5">${esc(JSON.stringify(x.wild_monsters || [], null, 2))}</textarea></div>
+        <div class="field full"><label>天气权重 JSON 数组（留空为始终晴朗）</label><textarea class="mono" name="weather_pool" rows="3">${esc(JSON.stringify(x.weather_pool || [], null, 2))}</textarea></div>
         <div class="field full"><label>描述</label><textarea name="description" rows="2">${esc(x.description || '')}</textarea></div>
       </div>`;
   } else if (kind === 'bosses') {
@@ -1584,6 +1586,7 @@ function openConfigDialog(kind, item = null) {
         <div class="field"><label>图标 Emoji</label><input name="icon" value="${esc(x.icon || '☀️')}" /></div>
         <div class="field"><label>每回合扣血 (%)</label><input type="number" name="dot_damage" value="${x.dot_damage ?? 0}" min="0" max="50" /></div>
         <div class="field full"><label>免疫持续伤害属性（逗号分隔）</label><input name="dot_immune_types" value="${esc((x.dot_immune_types || []).join(', '))}" /></div>
+        <div class="field full"><label>阻止的异常状态（逗号分隔，如 sleep）</label><input name="prevent_status" value="${esc((x.prevent_status || []).join(', '))}" /></div>
         <div class="field full"><label>属性/技能修正 JSON 对象</label><textarea class="mono" name="effects" rows="4">${esc(JSON.stringify(x.effects || {}, null, 2))}</textarea></div>
         <div class="field full"><label>描述</label><textarea name="description" rows="2">${esc(x.description || '')}</textarea></div>
       </div>`;

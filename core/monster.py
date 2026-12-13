@@ -76,6 +76,10 @@ class MonsterInstance:
     status: Optional[str] = None  # burn, paralyze, poison, sleep, freeze
     status_turns: int = 0
 
+    # 携带装备（道具ID）与装备位强化等级（更换装备后保留）
+    held_item: Optional[str] = None
+    equip_level: int = 0
+
     # 好感度
     friendship: int = 50
 
@@ -181,10 +185,10 @@ class MonsterInstance:
         old_max_hp = self.max_hp
         self.max_hp = self.stats.get("hp", 100)
 
-        # 保持HP比例
+        # 保持HP比例（上限不变时不换算，避免取整误差；存活的精灵至少保留 1 点）
         if old_max_hp > 0:
-            hp_ratio = self.current_hp / old_max_hp
-            self.current_hp = int(self.max_hp * hp_ratio)
+            if self.max_hp != old_max_hp and self.current_hp > 0:
+                self.current_hp = max(1, round(self.max_hp * self.current_hp / old_max_hp))
         else:
             self.current_hp = self.max_hp
 
@@ -254,13 +258,35 @@ class MonsterInstance:
             if skill_id in self.skills:
                 lines.append(f"📖 {self.get_display_name()} 学会了 {name}！")
             else:
-                lines.append(f"📖 {self.get_display_name()} 想学习 {name}，但技能槽已满（可用技能遗忘药腾出位置）")
+                lines.append(f"📖 {self.get_display_name()} 可以学习 {name}，但技能槽已满，发送「精灵学习 序号」替换")
         return lines
+
+    def get_learnable_skills(self, config_manager: "ConfigManager") -> List[str]:
+        """当前等级可以学习的技能：自身与进化前形态的初始技能、已到等级的升级技能（不含已学会的）"""
+        chain, current = [], self.template_id
+        monsters = config_manager.monsters
+        while current and current in monsters and current not in chain:
+            chain.append(current)
+            current = next((
+                mid for mid, m in monsters.items()
+                if current in ((m.get("evolution") or {}).get("to"), (m.get("evolution") or {}).get("evolves_to"))
+            ), "")
+        pool = []
+        for mid in chain:
+            template = monsters[mid]
+            learned = sorted((template.get("learnable_skills") or {}).items(), key=lambda x: int(x[0]))
+            for skill_id in [*template.get("skills", []), *(s for lv, s in learned if int(lv) <= self.level)]:
+                if skill_id not in pool and skill_id not in self.skills and config_manager.get_item("skills", skill_id):
+                    pool.append(skill_id)
+        return pool
+
+    EV_MAX = 252
+    EV_TOTAL_MAX = 510
 
     def add_evs(self, ev_gains: Dict[str, int], config_manager: "ConfigManager" = None):
         """增加努力值"""
-        EV_MAX = 252
-        EV_TOTAL_MAX = 510
+        EV_MAX = self.EV_MAX
+        EV_TOTAL_MAX = self.EV_TOTAL_MAX
 
         total_evs = sum(self.evs.values())
 
@@ -308,26 +334,22 @@ class MonsterInstance:
         self.current_hp = max(0, self.current_hp - damage)
         return self.current_hp <= 0
 
-    def can_evolve(self) -> bool:
-        """检查是否可以进化"""
+    def can_evolve(self, early_levels: int = 0) -> bool:
+        """检查是否可以进化；early_levels 为进化石允许提前的等级"""
         if not self.evolves_to:
             return False
 
         # 等级进化
-        if self.evolution_level and self.level >= self.evolution_level:
-            return True
+        return bool(self.evolution_level) and self.level >= self.evolution_level - early_levels
 
-        # 道具进化需要额外检查（由外部调用时传入道具）
-        return False
-
-    def evolve(self, config_manager: "ConfigManager") -> Optional["MonsterInstance"]:
+    def evolve(self, config_manager: "ConfigManager", early_levels: int = 0) -> Optional["MonsterInstance"]:
         """
         执行进化
 
         Returns:
             进化后的新实例，失败返回None
         """
-        if not self.can_evolve() or not config_manager:
+        if not self.can_evolve(early_levels) or not config_manager:
             return None
 
         new_template = config_manager.get_item("monsters", self.evolves_to)
@@ -581,6 +603,8 @@ class MonsterInstance:
             "evolves_from": self.evolves_from,
             "status": self.status,
             "status_turns": self.status_turns,
+            "held_item": self.held_item,
+            "equip_level": self.equip_level,
             "friendship": self.friendship,
             "caught_at": self.caught_at,
             "caught_time": self.caught_time,
@@ -624,59 +648,4 @@ class MonsterInstance:
             f"属性: {type_icons}{status_str}\n"
             f"HP: {self.get_hp_bar()} {self.current_hp}/{self.max_hp}\n"
             f"性格: {nature_name}"
-        )
-
-    def get_detail(self, config_manager: "ConfigManager" = None) -> str:
-        """获取精灵详细信息"""
-        type_icons = self.get_type_icons(config_manager.types if config_manager else None)
-
-        # 性格
-        nature_name = self.nature_id
-        nature_desc = ""
-        if config_manager:
-            nature_data = config_manager.get_item("natures", self.nature_id)
-            if nature_data:
-                nature_name = nature_data.get("name", self.nature_id)
-                nature_desc = nature_data.get("description", "")
-
-        # 技能列表
-        skills_str = ""
-        for i, skill_id in enumerate(self.skills, 1):
-            skill_name = skill_id
-            skill_type = ""
-            skill_power = ""
-            if config_manager:
-                skill_data = config_manager.get_item("skills", skill_id)
-                if skill_data:
-                    skill_name = skill_data.get("name", skill_id)
-                    skill_type = skill_data.get("type", "")
-                    power = skill_data.get("power", 0)
-                    skill_power = f"威力:{power}" if power > 0 else "辅助"
-            skills_str += f"  {i}. {skill_name} [{skill_type}] {skill_power}\n"
-
-        # 个体值评价
-        iv_total, iv_rating = GameFormulas.get_iv_rating(self.ivs)
-
-        # 经验进度
-        exp_needed = GameFormulas.calculate_exp_required(self.level)
-        exp_progress = f"{self.exp}/{exp_needed}"
-
-        return (
-            f"{'═' * 24}\n"
-            f"  {self.get_display_name()} Lv.{self.level} {self.get_rarity_stars()}\n"
-            f"{'═' * 24}\n"
-            f"属性: {type_icons}\n"
-            f"HP: {self.get_hp_bar(15)} {self.current_hp}/{self.max_hp}\n"
-            f"{'─' * 24}\n"
-            f"攻击: {self.stats.get('attack', 0):>3} | 防御: {self.stats.get('defense', 0):>3}\n"
-            f"特攻: {self.stats.get('sp_attack', 0):>3} | 特防: {self.stats.get('sp_defense', 0):>3}\n"
-            f"速度: {self.stats.get('speed', 0):>3}\n"
-            f"{'─' * 24}\n"
-            f"性格: {nature_name} ({nature_desc})\n"
-            f"个体值: {iv_total}/186 [{iv_rating}]\n"
-            f"经验: {exp_progress}\n"
-            f"{'─' * 24}\n"
-            f"技能:\n{skills_str}"
-            f"{'─' * 24}\n"
-            f"{self.description}"
         )

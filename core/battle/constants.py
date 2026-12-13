@@ -102,13 +102,16 @@ MAX_DEBUFF_PERCENT = 60
 # ==================== 战斗奖励 ====================
 
 # 基础金币奖励
-BASE_COIN_REWARD = 50
+BASE_COIN_REWARD = 20
 
 # 每级敌人额外金币
-COIN_PER_LEVEL = 10
+COIN_PER_LEVEL = 4
 
 # BOSS金币倍率
 BOSS_COIN_MULTIPLIER = 5
+
+# 战斗胜利时，训练师按对手等级获得的经验
+TRAINER_EXP_PER_LEVEL = 20
 
 # 默认基础经验
 DEFAULT_BASE_EXP = 100

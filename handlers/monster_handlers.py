@@ -15,6 +15,9 @@ if TYPE_CHECKING:
     from ..main import MonsterGamePlugin
 
 
+LEARN_COST_PER_LEVEL = 10  # 替换技能时每级花费的金币
+
+
 class MonsterHandlers:
     """精灵管理指令处理器（异步版本）"""
 
@@ -58,7 +61,7 @@ class MonsterHandlers:
         return icons.get(status, "")
 
     _ITEM_TYPE_ORDER = [
-        "capture", "heal", "revive", "stamina", "exp", "evolution",
+        "capture", "heal", "revive", "stamina", "exp", "evolution", "equipment",
         "buff", "tool", "gift", "material", "special", "subscription",
         "cure_status", "full_restore", "other",
     ]
@@ -69,6 +72,7 @@ class MonsterHandlers:
         "stamina": ("⚡", "体力"),
         "exp": ("🍬", "经验"),
         "evolution": ("💎", "进化"),
+        "equipment": ("🛡️", "装备"),
         "buff": ("✨", "增益"),
         "tool": ("🔧", "道具"),
         "gift": ("🎁", "礼包"),
@@ -190,7 +194,7 @@ class MonsterHandlers:
 
     async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
         """
-        填序号查看自己的精灵，填名称查看精灵图鉴、道具、技能或首领资料
+        填序号或名称查看精灵的全部资料（两种写法输出一致），填名称还可查道具、技能与首领
         指令: 精灵详情 [序号|名称]
         """
         user_id = event.get_sender_id()
@@ -200,13 +204,8 @@ class MonsterHandlers:
         try:
             index = int(target)
         except ValueError:
-            # 昵称与自己的精灵一致时，优先展示自己的精灵
-            own = next((m for m in monsters if m.get("nickname") == target), None)
-            if own:
-                yield event.plain_result(self._own_detail(own))
-                return
             inventory = await self.pm.get_inventory(user_id)
-            yield event.plain_result(self.encyclopedia.describe(target, inventory))
+            yield event.plain_result(self.encyclopedia.describe(target, inventory, monsters))
             return
 
         if not monsters:
@@ -215,15 +214,79 @@ class MonsterHandlers:
         if index < 1 or index > len(monsters):
             yield event.plain_result(f"❌ 请输入 1 到 {len(monsters)} 之间的序号，或填写精灵、道具等名称")
             return
-        yield event.plain_result(self._own_detail(monsters[index - 1]))
+        yield event.plain_result(self.encyclopedia.describe_own(monsters, index - 1))
 
-    def _own_detail(self, monster_data: dict) -> str:
-        monster = self._get_monster_instance_class().from_dict(monster_data, self.config)
-        text = monster.get_detail(self.config)
-        if monster.evolves_to:
-            evo = self.config.get_item("monsters", monster.evolves_to) or {}
-            text += f"\n进化: Lv.{monster.evolution_level} → {evo.get('name', monster.evolves_to)}"
-        return text
+    async def cmd_learn(self, event: AstrMessageEvent, index: int = 0, skill_name: str = "", slot: int = 0):
+        """
+        查看可学习的技能，学习新技能或替换已有技能
+        指令: 精灵学习 <精灵序号> [技能名或编号] [替换位置]
+        """
+        user_id = event.get_sender_id()
+        monsters = await self.pm.get_monsters(user_id)
+        if not monsters:
+            yield event.plain_result("❌ 你还没有精灵")
+            return
+        if index < 1 or index > len(monsters):
+            yield event.plain_result(
+                f"❌ 请输入 1 到 {len(monsters)} 之间的精灵序号\n用法: 精灵学习 <精灵序号> [技能] [替换位置]"
+            )
+            return
+
+        monster = self._get_monster_instance_class().from_dict(monsters[index - 1], self.config)
+        name = monster.get_display_name()
+        pool = monster.get_learnable_skills(self.config)
+        is_full = len(monster.skills) >= 4
+        cost = monster.level * LEARN_COST_PER_LEVEL if is_full else 0
+
+        def label(skill_id: str) -> str:
+            skill = self.config.get_item("skills", skill_id) or {"name": skill_id}
+            icon = (self.config.get_item("types", skill.get("type", "")) or {}).get("icon", "")
+            power = f"威力 {skill['power']}" if skill.get("power") else "辅助"
+            return f"{skill.get('name', skill_id)} {icon} {power}".replace("  ", " ")
+
+        current = [f"  {i}. {label(s)}" for i, s in enumerate(monster.skills, 1)]
+        if not pool:
+            yield event.plain_result(f"📖 {name} 目前没有可学习的技能，升级或进化后再来看看")
+            return
+        if not skill_name:
+            yield event.plain_result("\n".join([
+                f"📖 {name} Lv.{monster.level} 可学习的技能：",
+                *(f"  {i}. {label(s)}" for i, s in enumerate(pool, 1)),
+                "当前技能：", *current, "━━━━━━━━━━━━━━━━━━━━",
+                f"💡 精灵学习 {index} <技能> <替换位置>（替换花费 💰{cost}）" if is_full
+                else f"💡 精灵学习 {index} <技能>（有空技能槽，免费）",
+            ]))
+            return
+
+        key = str(skill_name).strip()
+        if key.isdecimal() and 1 <= int(key) <= len(pool):
+            skill_id = pool[int(key) - 1]
+        else:
+            skill_id = next((
+                s for s in pool if key in (s, (self.config.get_item("skills", s) or {}).get("name"))
+            ), "")
+        if not skill_id:
+            yield event.plain_result(f"❌ {name} 现在不能学习「{key}」，发送「精灵学习 {index}」查看可学习的技能")
+            return
+        if is_full and not 1 <= slot <= len(monster.skills):
+            yield event.plain_result(
+                f"🔄 {name} 技能槽已满，请指定要替换的位置：\n" + "\n".join(current)
+                + f"\n💡 精灵学习 {index} {key} <1~{len(monster.skills)}>（花费 💰{cost}）"
+            )
+            return
+
+        if cost and not await self.pm.spend_coins(user_id, cost):
+            yield event.plain_result(f"❌ 金币不足，替换技能需要 💰{cost}")
+            return
+        replaced = monster.skills[slot - 1] if is_full else ""
+        monster.learn_skill(skill_id, slot - 1 if is_full else None)
+        await self.pm.update_monster(monster)
+        new_name = (self.config.get_item("skills", skill_id) or {}).get("name", skill_id)
+        old_name = (self.config.get_item("skills", replaced) or {}).get("name", replaced)
+        yield event.plain_result(
+            f"📖 {name} 学会了 {new_name}！"
+            + (f"\n忘记了 {old_name}（之后可以重新学习），花费 💰{cost}" if replaced else "")
+        )
 
     async def cmd_team(self, event: AstrMessageEvent):
         """
@@ -430,7 +493,7 @@ class MonsterHandlers:
         if not monster.can_evolve():
             yield event.plain_result(
                 f"❌ {monster.get_display_name()} 还不能进化\n"
-                f"需要达到 Lv.{monster.evolution_level or '?'}"
+                + (f"需要达到 Lv.{monster.evolution_level}，使用对应进化石可提前 10 级" if monster.evolves_to else "它没有后续进化")
             )
             return
 
@@ -454,7 +517,7 @@ class MonsterHandlers:
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"{old_name} 进化成了 {monster.get_display_name()}！\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
-            f"{monster.get_summary(self.config)}"
+            f"{monster.get_summary(self.config)}\n💡 发送「精灵学习 {index}」可学习新形态的技能"
             + "".join(f"\n📖 学会了 {self.config.get_item('skills', s).get('name', s)}！" for s in learned)
         )
 
@@ -527,6 +590,8 @@ class MonsterHandlers:
 
         # 确认放生
         if await self.pm.release_monster(user_id, instance_id):
+            if monster.get("held_item"):
+                await self.pm.add_item(user_id, monster["held_item"], 1)
             yield event.plain_result(
                 f"👋 {monster_name} 被放归自然了...\n"
                 f"希望它能在野外快乐生活"

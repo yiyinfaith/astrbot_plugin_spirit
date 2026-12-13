@@ -11,10 +11,15 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent
 
 from ..core.battle.item_effects import MEDICINE_TYPES, medicine_block_reason
+from ..core.battle.constants import TRAINER_EXP_PER_LEVEL
+from ..core.forward import KEEP_INLINE
 from ..core.message_tracker import MessageType, get_message_tracker
 
 if TYPE_CHECKING:
     from ..main import SpiritGamePlugin
+
+
+ELITE_GIFT = "精英挑战礼包"  # 每天首次战胜首领的奖励
 
 
 class BattleHandlers:
@@ -195,7 +200,8 @@ class BattleHandlers:
         if battle and battle.is_active:
             battle_text = self.battle_system.get_battle_status_text(battle)
             skill_menu = self.battle_system.get_skill_menu_text(battle)
-            yield event.plain_result(
+            yield self._panel(
+                event,
                 f"⚔️ 你正在战斗中！\n\n"
                 f"{battle_text}\n\n"
                 f"{skill_menu}\n\n"
@@ -249,12 +255,14 @@ class BattleHandlers:
             yield event.plain_result("❌ 体力不足！")
             return
 
-        # 随机生成野生精灵
-        template_id = random.choice(list(monsters.keys()))
-        template = monsters[template_id]
+        # 从已解锁区域的野生精灵中抽取，高星更少见；低等级时不会遇到更强的对手
+        pool = self._wild_pool(
+            await self.pm.get_unlocked_regions(user_id), await self.pm.get_rare_multiplier(user_id)
+        ) or {k: 1 for k in monsters}
+        template = monsters[random.choices(list(pool), weights=list(pool.values()))[0]]
 
         avg_level = sum(m.get("level", 1) for m in available) // len(available)
-        wild_level = max(1, avg_level + random.randint(-3, 3))
+        wild_level = max(1, avg_level + (random.randint(-3, 0) if avg_level < 15 else random.randint(-3, 3)))
 
         wild_monster = MonsterInstance.from_template(
             template=template,
@@ -277,6 +285,27 @@ class BattleHandlers:
 
         async for resp in self.start_battle_from_state(event, user_id):
             yield resp
+
+    # 快速战斗中高星精灵的出现权重系数
+    RARITY_WEIGHTS = {4: 0.5, 5: 0.2}
+
+    def _wild_pool(self, regions: Dict[str, dict], rare_bonus: float = 1.0) -> Dict[str, float]:
+        """汇总各区域的野生精灵及其权重"""
+        pool: Dict[str, float] = {}
+        for region in regions.values():
+            for wild in region.get("wild_monsters") or []:
+                template = self.config.get_item("monsters", wild.get("monster_id", ""))
+                if template:
+                    rarity = template.get("rarity", 3)
+                    weight = wild.get("weight", 50) * self.RARITY_WEIGHTS.get(rarity, 1)
+                    pool[template["id"]] = pool.get(template["id"], 0) + weight * (rare_bonus if rarity >= 4 else 1)
+        return pool
+
+    def _panel(self, event: AstrMessageEvent, text: str):
+        """战斗操作面板：每回合都要看，始终直接展示，不转合并转发"""
+        result = event.plain_result(text)
+        setattr(result, KEEP_INLINE, True)
+        return result
 
     async def start_battle_from_state(self, event: AstrMessageEvent, user_id: str):
         """从数据库状态启动战斗（由快速战斗或探索触发）"""
@@ -317,6 +346,8 @@ class BattleHandlers:
             yield event.plain_result("❌ 创建战斗失败")
             return
 
+        battle.luck = await self.pm.get_luck(user_id)
+
         # 如果队首已倒下，自动切换到第一只存活精灵
         for idx, m in enumerate(battle.player_team):
             if m.get("current_hp", 0) > 0:
@@ -354,7 +385,7 @@ class BattleHandlers:
 
         message_id = await self._send_battle_message(event, battle_start_text, recall_previous=False)
         if message_id is None:
-            yield event.plain_result(battle_start_text)
+            yield self._panel(event, battle_start_text)
 
     # ==================== 正式战斗指令 ====================
 
@@ -445,7 +476,7 @@ class BattleHandlers:
 
             base_rate = self.config.catch_config.get("rarity_catch_rates", {}).get(str(enemy_rarity), 0.5)
             hp_modifier = self.battle_system.get_catch_hp_modifier(enemy_monster or {})
-            buff = await self.pm.get_buff_multiplier(user_id, "catch_rate")
+            buff = await self.pm.get_catch_multiplier(user_id)
 
             lines = [
                 f"🎯 捕捉目标: {enemy_name} {rarity_stars}",
@@ -663,7 +694,7 @@ class BattleHandlers:
 
         message_id = await self._send_battle_message(event, battle_status_text, recall_previous=True)
         if message_id is None:
-            yield event.plain_result(battle_status_text)
+            yield self._panel(event, battle_status_text)
 
     async def _handle_battle_end_with_state(
         self, event, user_id, umo, battle, turn_result, turn_messages, state_data
@@ -711,8 +742,17 @@ class BattleHandlers:
             exp_gained = int(battle.exp_gained * self.plugin.exp_multiplier * exp_buff)
             coins_gained = int(battle.coins_gained * self.plugin.coin_multiplier * coin_buff)
 
-            # BOSS：首次击败发放首通奖励，掉落每次结算
+            # 训练师经验：按对手等级获得
+            trainer_exp = int(
+                sum(e.get("level", 1) for e in battle.enemy_team)
+                * TRAINER_EXP_PER_LEVEL * self.plugin.exp_multiplier * exp_buff
+            )
+            trainer = await self.pm.add_exp(user_id, trainer_exp)
+
+            # BOSS：首次击败发放首通奖励，掉落每天每个首领结算一次
             extra_lines = []
+            if trainer.get("leveled_up"):
+                extra_lines.append(f"🎓 训练师升到了 Lv.{trainer['new_level']}！")
             if battle.battle_type == BattleType.BOSS:
                 record = await self.pm.record_boss_clear(user_id, battle.boss_id)
                 if record.get("is_first_clear"):
@@ -722,7 +762,14 @@ class BattleHandlers:
                     diamonds = int(first.get("diamonds") or 0)
                     await self.pm.add_currency(user_id, diamonds=diamonds)
                     extra_lines.append(f"🎖️ 首次击败，已计入首通奖励（💎{diamonds} 钻石）")
-                for drop in battle.items_dropped:
+                drops = battle.items_dropped
+                if await self.pm.use_daily_quota(user_id, f"boss:{battle.boss_id}", 1) < 0:
+                    drops = []
+                    extra_lines.append("📦 今天已领取过该首领的掉落，明天再来吧")
+                elif self.config.get_item("items", ELITE_GIFT) and \
+                        await self.pm.use_daily_quota(user_id, "elite_gift", 1) >= 0:
+                    drops = [*drops, {"item_id": ELITE_GIFT, "amount": 1}]
+                for drop in drops:
                     drop_item = self.config.get_item("items", drop["item_id"])
                     if not drop_item:
                         continue
@@ -771,7 +818,7 @@ class BattleHandlers:
                 f"{turn_messages}\n\n"
                 f"🏆 战斗胜利！\n"
                 f"━━━━━━━━━━━━━━━━━━━━\n"
-                f"获得 ✨{exp_gained} 经验\n"
+                f"获得 ✨{exp_gained} 精灵经验、🎓{trainer_exp} 训练师经验\n"
                 f"获得 💰{coins_gained} 金币"
                 f"{level_up_text}"
             )

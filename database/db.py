@@ -512,6 +512,62 @@ class Database:
 
         return result
 
+    def use_daily_quota(self, user_id: str, key: str, limit: int) -> int:
+        """占用一次当日次数，返回剩余次数；次数已用完时返回 -1 且不占用"""
+        today = datetime.now().strftime("%Y-%m-%d")
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute('SELECT settings FROM players WHERE user_id = ?', (user_id,))
+                row = cursor.fetchone()
+                if row is None:
+                    return -1
+                settings = json.loads(row["settings"] or "{}")
+                daily = settings.get("daily") or {}
+                if daily.get("date") != today:
+                    daily = {"date": today, "counts": {}}
+                used = daily["counts"].get(key, 0)
+                if used >= limit:
+                    return -1
+                daily["counts"][key] = used + 1
+                settings["daily"] = daily
+                cursor.execute(
+                    'UPDATE players SET settings = ? WHERE user_id = ?',
+                    (json.dumps(settings, ensure_ascii=False), user_id)
+                )
+                return limit - used - 1
+
+    def change_max_stamina(self, user_id: str, delta: int, old_buffs: str, new_buffs: str) -> bool:
+        """增减体力上限并同时更新增益记录；增益已被其他操作改动时放弃，避免重复增减"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE players SET max_stamina = MAX(1, max_stamina + ?), active_buffs = ? "
+                    "WHERE user_id = ? AND COALESCE(active_buffs, '{}') = ?",
+                    (delta, new_buffs, user_id, old_buffs)
+                )
+                changed = cursor.rowcount > 0
+                if changed:
+                    cursor.execute(
+                        'UPDATE players SET stamina = MIN(stamina, max_stamina) WHERE user_id = ?', (user_id,)
+                    )
+                return changed
+
+    def rename_item(self, old_id: str, new_id: str) -> int:
+        """道具改名后，把玩家背包中的旧道具并入新道具，返回影响的玩家数"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "INSERT INTO inventory (owner_id, item_id, amount) "
+                    "SELECT owner_id, ?, amount FROM inventory WHERE item_id = ? "
+                    "ON CONFLICT(owner_id, item_id) DO UPDATE SET amount = amount + excluded.amount",
+                    (new_id, old_id)
+                )
+                cursor.execute('DELETE FROM inventory WHERE item_id = ?', (old_id,))
+                return cursor.rowcount
+
     def record_battle_result(self, user_id: str, is_win: bool):
         """记录战斗结果"""
         field = "wins" if is_win else "losses"
@@ -1234,6 +1290,14 @@ class Database:
     async def async_add_player_exp(self, user_id: str, exp: int) -> Dict:
         """[异步] 增加玩家经验"""
         return await asyncio.to_thread(self.add_player_exp, user_id, exp)
+
+    async def async_use_daily_quota(self, user_id: str, key: str, limit: int) -> int:
+        """[异步] 占用一次当日次数"""
+        return await asyncio.to_thread(self.use_daily_quota, user_id, key, limit)
+
+    async def async_change_max_stamina(self, user_id: str, delta: int, old_buffs: str, new_buffs: str) -> bool:
+        """[异步] 增减体力上限"""
+        return await asyncio.to_thread(self.change_max_stamina, user_id, delta, old_buffs, new_buffs)
 
     async def async_record_battle_result(self, user_id: str, is_win: bool):
         """[异步] 记录战斗结果"""

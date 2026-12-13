@@ -28,10 +28,16 @@
         "hint": "每位训练师最多可持有的精灵总数"
       },
       "heal_cost": {
-        "description": "治疗费用（金币）",
+        "description": "治疗基础费用（金币）",
         "type": "int",
         "default": 100,
-        "hint": "使用「精灵治疗」恢复全部精灵血量与异常状态所需金币"
+        "hint": "使用「精灵治疗」恢复全部精灵血量与异常状态的基础金币费用"
+      },
+      "heal_cost_per_level": {
+        "description": "治疗每级费用（金币）",
+        "type": "int",
+        "default": 5,
+        "hint": "在基础费用上，按出战队伍的等级总和每级加收的金币，填 0 表示固定费用"
       },
       "battle_stamina_cost": {
         "description": "快速战斗体力消耗",
@@ -87,18 +93,6 @@
     "description": "战斗与成长倍率",
     "type": "object",
     "items": {
-      "battle_timeout": {
-        "description": "战斗超时时间（秒）",
-        "type": "int",
-        "default": 180,
-        "hint": "战斗过程中超过该时间无操作将自动结束战斗状态"
-      },
-      "explore_timeout": {
-        "description": "探索超时时间（秒）",
-        "type": "int",
-        "default": 300,
-        "hint": "区域探索超过该时间无操作将自动结算并离开地图"
-      },
       "exp_multiplier": {
         "description": "战斗经验倍率",
         "type": "float",

@@ -21,6 +21,8 @@ from .constants import (
     MIN_STAT_VALUE,
 )
 
+from .held_items import held_percent
+
 if TYPE_CHECKING:
     from .models import BattleState
     from ..config_manager import ConfigManager
@@ -111,6 +113,12 @@ class DamageCalculator:
             random_factor=True
         )
 
+        # 携带装备：属性技能增伤与属性抗性
+        boost = held_percent(attacker, "type_boost", skill_type)
+        resist = held_percent(defender, "resist", skill_type)
+        if boost or resist:
+            damage = max(1, int(damage * (1 + boost / 100) * (1 - min(resist, 90) / 100)))
+
         return {
             "damage": damage,
             "is_critical": is_critical,
@@ -136,7 +144,9 @@ class DamageCalculator:
             crit_chance = HIGH_CRITICAL_RATE
             
         # 应用暴击 buff
-        crit_buff = attacker.get("_buff_critical", 0) + attacker.get("_item_buff_critical", 0)
+        crit_buff = (
+            attacker.get("_buff_critical", 0) + attacker.get("_item_buff_critical", 0) + held_percent(attacker, "crit")
+        )
         if crit_buff > 0:
             crit_chance = min(MAX_CRITICAL_RATE, crit_chance + crit_buff / 100)
             
@@ -175,6 +185,16 @@ class DamageCalculator:
 
         effective_value = int(base_value * multiplier)
         
+        # 携带装备与天气对该属性精灵的防御加成
+        held = held_percent(monster, "stats", stat_name)
+        if held:
+            effective_value = int(effective_value * (1 + held / 100))
+        weather_effects = (self.config.get_item("weathers", battle.weather) or {}).get("effects", {})
+        for monster_type in monster.get("types", []):
+            mod = weather_effects.get(monster_type, {}).get(f"{stat_name}_mod", 1)
+            if mod != 1:
+                effective_value = int(effective_value * mod)
+
         # 应用技能效果产生的 buff/debuff
         # （技能增益与战斗强化剂叠加后计算）
         buff_percent = monster.get(f"_buff_{stat_name}", 0) + monster.get(f"_item_buff_{stat_name}", 0)
@@ -228,7 +248,11 @@ class DamageCalculator:
         acc_final_mult = acc_mult * (1 + acc_buff/100) * (1 - acc_debuff/100)
         eva_final_mult = eva_mult * (1 + eva_buff/100) * (1 - eva_debuff/100)
         
-        final_accuracy = base_accuracy * acc_final_mult / max(0.01, eva_final_mult)
+        # 天气对全场命中率的影响
+        weather_effects = (self.config.get_item("weathers", battle.weather) or {}).get("effects", {})
+        weather_mod = weather_effects.get("_global", {}).get("accuracy_mod", 1)
+
+        final_accuracy = base_accuracy * acc_final_mult * weather_mod / max(0.01, eva_final_mult)
 
         return final_accuracy >= 100 or random.random() * 100 < final_accuracy
     

@@ -368,7 +368,8 @@ class ExploreHandlers:
         exp_map = self.wm.generate_map(
             region_id=region_id,
             player_id=user_id,
-            player_level=player["level"]
+            player_level=player["level"],
+            rare_bonus=await self.pm.get_rare_multiplier(user_id),
         )
 
         # 显示地图（图片）

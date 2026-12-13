@@ -18,6 +18,8 @@ from .constants import (
     MODIFIABLE_STATS,
 )
 
+from .held_items import held_percent
+
 if TYPE_CHECKING:
     from .models import BattleState
 
@@ -123,6 +125,13 @@ class StatusHandler:
             # 回复效果
             regen_msgs = self._process_regen(monster, monster_name)
             messages.extend(regen_msgs)
+
+            # 携带装备的持续恢复
+            held_regen = held_percent(monster, "regen")
+            if held_regen and monster["current_hp"] < monster["max_hp"]:
+                healed = min(max(1, int(monster["max_hp"] * held_regen / 100)), monster["max_hp"] - monster["current_hp"])
+                monster["current_hp"] += healed
+                messages.append(f"{monster_name} 的{monster['_held']['name']}恢复了 {healed} HP！")
 
             # 护盾衰减
             shield_msgs = self._process_shield_decay(monster, monster_name)

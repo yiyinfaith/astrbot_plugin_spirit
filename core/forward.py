@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, List
 
 try:
@@ -12,8 +13,9 @@ except ImportError:  # pragma: no cover
 FORWARD_PLATFORMS = {"aiocqhttp"}  # 仅 OneBot(QQ) 支持合并转发，其他平台原样发送
 FORWARD_NODE_NAME = "精灵对战"
 NODE_MAX_LINES = 30  # 每个转发节点最多行数，按空行分段聚合
-DEFAULT_MIN_LINES = 20  # 达到此行数即自动合并转发
-DEFAULT_MAX_CHARS = 1200  # 行数不多但字数超过此值也视为过长
+DEFAULT_MIN_LINES = 14  # 在手机上显示达到此行数即自动合并转发
+CHARS_PER_LINE = 22  # 手机端一行约能显示的汉字数，用于估算长句折行
+KEEP_INLINE = "_spirit_keep_inline"  # 带此标记的结果（战斗操作面板）始终直接发送
 
 
 def split_segments(text: str, max_lines: int = NODE_MAX_LINES) -> List[str]:
@@ -50,24 +52,25 @@ def split_segments(text: str, max_lines: int = NODE_MAX_LINES) -> List[str]:
     return segments or [text]
 
 
-def is_long_text(
-    text: str,
-    min_lines: int = DEFAULT_MIN_LINES,
-    max_chars: int = DEFAULT_MAX_CHARS,
-) -> bool:
-    if min_lines <= 0:
-        return False
-    return text.count("\n") + 1 >= min_lines or (max_chars > 0 and len(text) > max_chars)
+def display_lines(text: str) -> int:
+    """估算手机上的显示行数：汉字按 1 个字宽、英文数字按半个字宽计算折行"""
+    return sum(
+        max(1, math.ceil(sum(0.5 if c.isascii() else 1 for c in line) / CHARS_PER_LINE))
+        for line in text.split("\n")
+    )
+
+
+def is_long_text(text: str, min_lines: int = DEFAULT_MIN_LINES) -> bool:
+    return min_lines > 0 and display_lines(text) >= min_lines
 
 
 def maybe_forward(
     event: Any,
     item: Any,
     min_lines: int = DEFAULT_MIN_LINES,
-    max_chars: int = DEFAULT_MAX_CHARS,
 ) -> Any:
     """纯文本结果超过阈值时改为合并转发；图片、@ 等混合消息与非 QQ 平台保持原样。"""
-    if min_lines <= 0 or Nodes is None:
+    if min_lines <= 0 or Nodes is None or getattr(item, KEEP_INLINE, False):
         return item
     try:
         if event.get_platform_name() not in FORWARD_PLATFORMS:
@@ -78,7 +81,7 @@ def maybe_forward(
     if not chain or not all(isinstance(c, Plain) for c in chain):
         return item
     text = "".join(c.text for c in chain).strip()
-    if not is_long_text(text, min_lines, max_chars):
+    if not is_long_text(text, min_lines):
         return item
     try:
         uin = str(event.get_self_id() or "0")

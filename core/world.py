@@ -461,7 +461,8 @@ class WorldManager:
     def generate_map(self,
                      region_id: str,
                      player_id: str,
-                     player_level: int = 1) -> ExplorationMap:
+                     player_level: int = 1,
+                     rare_bonus: float = 1.0) -> ExplorationMap:
         """
         生成探索地图
 
@@ -469,6 +470,7 @@ class WorldManager:
             region_id: 区域ID
             player_id: 玩家ID
             player_level: 玩家等级
+            rare_bonus: 稀有遭遇（稀有精灵、稀有宝箱）的概率倍率
 
         Returns:
             生成的探索地图
@@ -516,7 +518,7 @@ class WorldManager:
                 cell = self._generate_cell(
                     x, y, width, height,
                     region, wild_monsters,
-                    min_level, max_level, player_level
+                    min_level, max_level, player_level, rare_bonus
                 )
                 exp_map.set_cell(x, y, cell)
 
@@ -563,7 +565,8 @@ class WorldManager:
                        region: Dict,
                        wild_monsters: List[Dict],
                        min_level: int, max_level: int,
-                       player_level: int) -> MapCell:
+                       player_level: int,
+                       rare_bonus: float = 1.0) -> MapCell:
         """生成单个格子"""
         cell = MapCell(x=x, y=y)
 
@@ -593,19 +596,11 @@ class WorldManager:
         else:
             weights = default_weights
 
-        total = sum(v for v in weights.values() if v > 0)
-        if total <= 0:
-            weights = self.DEFAULT_CELL_WEIGHTS
-            total = sum(weights.values())
-        roll = random.randint(1, total)
-
-        current = 0
-        cell_type = CellType.EMPTY
-        for ct, weight in weights.items():
-            current += weight
-            if roll <= current:
-                cell_type = ct
-                break
+        weights = {
+            ct: w * (rare_bonus if ct in (CellType.RARE_MONSTER, CellType.RARE_TREASURE) else 1)
+            for ct, w in weights.items() if w > 0
+        } or self.DEFAULT_CELL_WEIGHTS
+        cell_type = random.choices(list(weights), weights=list(weights.values()))[0]
 
         cell.cell_type = cell_type
 
@@ -667,16 +662,19 @@ class WorldManager:
         items = []
 
         if is_rare:
-            # 稀有宝箱：钻石 + 稀有道具
-            items.append({"item_id": "_diamonds", "amount": random.randint(10, 30)})
-            items.append({"item_id": "_coins", "amount": random.randint(500, 1000)})
+            # 稀有宝箱：钻石 + 金币 + 概率稀有道具
+            items.append({"item_id": "_diamonds", "amount": random.randint(5, 10)})
+            items.append({"item_id": "_coins", "amount": random.randint(200, 400)})
+            for item_id, chance in (("远古符文", 0.35), ("钻石礼包小", 0.2), ("幸运四叶草", 0.05)):
+                if random.random() < chance and self.config.get_item("items", item_id):
+                    items.append({"item_id": item_id, "amount": 1})
         else:
             # 普通宝箱：金币 + 普通道具
-            items.append({"item_id": "_coins", "amount": random.randint(100, 300)})
+            items.append({"item_id": "_coins", "amount": random.randint(40, 120)})
 
             # 随机道具
             if random.random() < 0.5:
-                common_items = ["治疗药水", "精灵球", "解毒剂"]
+                common_items = ["治疗药水", "精灵球", "解毒剂", "精灵之尘"]
                 items.append({
                     "item_id": random.choice(common_items),
                     "amount": random.randint(1, 3)
@@ -1088,7 +1086,7 @@ class WorldManager:
         # 计算探索奖励
         explore_percent = exp_map.explored_count / exp_map.get_total_cells()
 
-        base_coins = 100
+        base_coins = 40
         bonus_coins = int(base_coins * explore_percent * 2)
         total_coins = base_coins + bonus_coins
 
@@ -1141,6 +1139,26 @@ class WorldManager:
             if cell and cell.cell_type == CellType.BOSS:
                 cell.cell_type = CellType.EMPTY
                 cell.boss_id = ""
+
+    def teleport_to_goal(self, player_id: str) -> str:
+        """传送到首领（没有首领时为出口）旁边的格子，返回目的地名称；已在目的地旁时返回空字符串"""
+        exp_map = self.get_active_map(player_id)
+        for cell_type, name in ((CellType.BOSS, "首领"), (CellType.EXIT, "出口")):
+            goal = next((c for c in exp_map.cells.values() if c.cell_type == cell_type), None)
+            if not goal:
+                continue
+            spots = exp_map.get_adjacent_positions(goal.x, goal.y)
+            here = (exp_map.player_x, exp_map.player_y)
+            if here in spots or here == (goal.x, goal.y):
+                return ""
+            # 优先落在没有战斗的格子
+            fights = (CellType.MONSTER, CellType.RARE_MONSTER, CellType.BOSS)
+            x, y = min(spots, key=lambda p: exp_map.get_cell(*p).cell_type in fights)
+            exp_map.player_x, exp_map.player_y = x, y
+            goal.is_visible = True
+            exp_map.reveal_adjacent(x, y)
+            return name
+        return ""
 
     # ==================== 地图渲染 ====================
 
@@ -1259,6 +1277,7 @@ class MapImageRenderer:
         'monster': '🐾',     # 普通精灵
         'rare': '⭐',        # 稀有精灵
         'treasure': '🎁',    # 宝箱
+        'rare_treasure': '💎',  # 稀有宝箱
         'boss': '👹',        # Boss
         'exit': '🚪',        # 出口
         'event': '🏚️',       # 事件
@@ -1580,6 +1599,7 @@ class MapImageRenderer:
                 CellType.MONSTER: ('cell_monster', 'monster'),
                 CellType.RARE_MONSTER: ('cell_rare', 'rare'),
                 CellType.TREASURE: ('cell_treasure', 'treasure'),
+                CellType.RARE_TREASURE: ('cell_rare', 'rare_treasure'),
                 CellType.BOSS: ('cell_boss', 'boss'),
                 CellType.EXIT: ('cell_exit', 'exit'),
                 CellType.EVENT: ('cell_event', 'event'),

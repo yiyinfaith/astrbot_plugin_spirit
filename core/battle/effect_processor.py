@@ -54,7 +54,10 @@ class EffectProcessor:
     
     处理技能的所有附加效果。
     """
-    
+
+    def __init__(self, config_manager=None):
+        self.config = config_manager
+
     def process_skill_effects(
         self,
         battle: "BattleState",
@@ -134,7 +137,11 @@ class EffectProcessor:
         
         # 状态效果
         if effect_type in STATUS_NAMES_CN:
-            msg = self._apply_status_effect(defender, effect_type, defender_name)
+            weather = (self.config.get_item("weathers", battle.weather) if self.config else None) or {}
+            if effect_type in (weather.get("prevent_status") or []):
+                msg = f"{weather.get('name', '天气')}使 {defender_name} 不会陷入{STATUS_NAMES_CN[effect_type]}！"
+            else:
+                msg = self._apply_status_effect(defender, effect_type, defender_name)
             if msg:
                 messages.append(msg)
                 

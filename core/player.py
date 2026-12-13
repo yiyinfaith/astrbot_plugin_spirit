@@ -6,6 +6,7 @@
 - 所有涉及IO的方法均为异步，避免阻塞事件循环
 """
 
+import json
 from typing import Dict, List, Optional, TYPE_CHECKING
 from datetime import datetime, timedelta
 
@@ -95,6 +96,9 @@ class PlayerManager:
             玩家数据字典，不存在返回None
         """
         player = await self.db.async_get_player(user_id)
+        if player and self.STAMINA_CAP in (player.get("active_buffs") or ""):
+            await self.get_active_buffs(user_id)  # 到期时收回临时体力上限
+            player = await self.db.async_get_player(user_id)
 
         if player and auto_recover_stamina:
             recovered = self._calculate_stamina_recovery(player)
@@ -151,8 +155,10 @@ class PlayerManager:
         if total_battles > 0:
             win_rate = player["wins"] / total_battles * 100
 
+        buffs_text = await self.get_buffs_text(user_id)
+
         return (
-            f"👤 {player['name']} (Lv.{player['level']})\n"
+            f"👤 {player['name']} (Lv.{player['level']}，经验 {player['exp']}/{player['level'] * 1000})\n"
             f"{'─' * 20}\n"
             f"💰 金币: {player['coins']}\n"
             f"💎 钻石: {player['diamonds']}\n"
@@ -163,6 +169,7 @@ class PlayerManager:
             f"🏆 战绩: {player['wins']}胜 {player['losses']}负 ({win_rate:.1f}%)\n"
             f"📍 当前区域: {player['current_region']}\n"
             f"📅 注册: {player['created_at'][:10]}"
+            + (f"\n{'─' * 20}\n{buffs_text}" if buffs_text else "")
         )
 
     # ==================== 货币操作 ====================
@@ -350,6 +357,25 @@ class PlayerManager:
         team_ids[pos1], team_ids[pos2] = team_ids[pos2], team_ids[pos1]
         return await self.set_team(user_id, team_ids)
 
+    async def get_luck(self, user_id: str) -> float:
+        """背包中幸运类道具提供的倍率（取最高，不叠加）"""
+        if not self.config:
+            return 1.0
+        inventory = await self.get_inventory(user_id)
+        bonus = max((
+            ((self.config.get_item("items", item_id) or {}).get("effect") or {}).get("passive_luck", 0)
+            for item_id, amount in inventory.items() if amount > 0
+        ), default=0)
+        return 1 + bonus / 100
+
+    async def get_catch_multiplier(self, user_id: str) -> float:
+        """捕捉率总倍率：限时增益 × 幸运道具"""
+        return await self.get_buff_multiplier(user_id, "catch_rate") * await self.get_luck(user_id)
+
+    async def get_rare_multiplier(self, user_id: str) -> float:
+        """稀有遇见率总倍率：限时增益 × 幸运道具"""
+        return await self.get_buff_multiplier(user_id, "rare_encounter") * await self.get_luck(user_id)
+
     async def change_team_hp(self, user_id: str, percent: int) -> None:
         """按最大 HP 的百分比增减队伍中存活精灵的血量，扣血时至少保留 1 点"""
         for m in await self.get_team(user_id):
@@ -408,7 +434,16 @@ class PlayerManager:
         """检查是否拥有足够道具"""
         return await self.db.async_get_item_count(user_id, item_id) >= amount
 
+    async def use_daily_quota(self, user_id: str, key: str, limit: int) -> int:
+        """占用一次当日次数，返回剩余次数，已用完返回 -1"""
+        return await self.db.async_use_daily_quota(user_id, key, limit)
+
     # ==================== 区域管理 ====================
+
+    async def get_unlocked_regions(self, user_id: str) -> Dict[str, Dict]:
+        """玩家已解锁的全部区域"""
+        regions = self.config.regions if self.config else {}
+        return {rid: r for rid, r in regions.items() if (await self.can_enter_region(user_id, rid))[0]}
 
     async def get_current_region(self, user_id: str) -> str:
         """获取当前区域"""
@@ -515,13 +550,11 @@ class PlayerManager:
         if not player:
             return {}
         
-        buffs = player.get("active_buffs", {})
-        if isinstance(buffs, str):
-            import json
-            try:
-                buffs = json.loads(buffs)
-            except:
-                buffs = {}
+        raw_buffs = player.get("active_buffs") or "{}"
+        try:
+            buffs = json.loads(raw_buffs)
+        except ValueError:
+            buffs = {}
         
         # 清理过期的 buff
         now = datetime.now()
@@ -536,6 +569,14 @@ class PlayerManager:
                 except ValueError:
                     pass
         
+        # 临时体力上限到期：上限与记录一起收回
+        if self.STAMINA_CAP in buffs and self.STAMINA_CAP not in valid_buffs:
+            await self.db.async_change_max_stamina(
+                user_id, -int(buffs[self.STAMINA_CAP].get("value", 0)),
+                raw_buffs, json.dumps(valid_buffs, ensure_ascii=False),
+            )
+            return valid_buffs
+
         # 如果有过期的 buff，更新数据库
         if len(valid_buffs) != len(buffs):
             await self._save_buffs(user_id, valid_buffs)
@@ -578,6 +619,25 @@ class PlayerManager:
         return await self._save_buffs(user_id, buffs)
 
     MONTHLY_CARD = "monthly_card"
+    STAMINA_CAP = "stamina_cap"
+
+    async def extend_stamina_cap(self, user_id: str, bonus: int, hours: int) -> None:
+        """临时提高体力上限；生效期间再次使用只顺延时间"""
+        for _ in range(5):  # 增益恰好被其他操作改动时重新读取再试
+            buffs = await self.get_active_buffs(user_id)
+            player = await self.db.async_get_player(user_id)
+            current = buffs.get(self.STAMINA_CAP)
+            start = datetime.strptime(current["expires_at"], "%Y-%m-%d %H:%M:%S") if current else datetime.now()
+            buffs[self.STAMINA_CAP] = {
+                "value": current["value"] if current else bonus,
+                "expires_at": (start + timedelta(hours=hours)).strftime("%Y-%m-%d %H:%M:%S"),
+                "source": "大体力药水",
+            }
+            if await self.db.async_change_max_stamina(
+                user_id, 0 if current else bonus,
+                player.get("active_buffs") or "{}", json.dumps(buffs, ensure_ascii=False),
+            ):
+                return
 
     async def activate_monthly_card(self, user_id: str, daily_diamonds: int, days: int) -> str:
         """激活或续期钻石月卡（含今天共 days 次签到），返回到期日期"""
@@ -621,7 +681,6 @@ class PlayerManager:
 
     async def _save_buffs(self, user_id: str, buffs: Dict) -> bool:
         """保存 buff 数据到数据库"""
-        import json
         return await self.db.async_update_player(user_id, {
             "active_buffs": json.dumps(buffs, ensure_ascii=False)
         })
@@ -630,10 +689,11 @@ class PlayerManager:
         """获取玩家当前 buff 的文本描述"""
         buffs = await self.get_active_buffs(user_id)
         if not buffs:
-            return "当前没有激活的增益效果"
+            return ""
         
         buff_names = {
             "catch_rate": "🎯 捕捉率",
+            "rare_encounter": "⭐ 稀有遇见率",
             "exp_rate": "📈 经验",
             "coin_rate": "💰 金币",
             "attack": "⚔️ 攻击",
@@ -654,15 +714,21 @@ class PlayerManager:
                 expires_at = datetime.strptime(expires_at_str, "%Y-%m-%d %H:%M:%S")
                 remaining = expires_at - now
                 remaining_mins = int(remaining.total_seconds() / 60)
-                if remaining_mins >= 60:
+                if remaining_mins >= 2880:
+                    time_str = f"{remaining_mins // 1440}天"
+                elif remaining_mins >= 60:
                     time_str = f"{remaining_mins // 60}小时{remaining_mins % 60}分钟"
                 else:
                     time_str = f"{remaining_mins}分钟"
             except:
                 time_str = "未知"
             
-            percent = int((value - 1) * 100) if value > 1 else int(value * 100)
-            lines.append(f"  {name} +{percent}% (剩余 {time_str})")
+            if buff_type == self.MONTHLY_CARD:
+                lines.append(f"  🎫 钻石月卡 每日 +{value} (剩余 {time_str})")
+            elif buff_type == self.STAMINA_CAP:
+                lines.append(f"  ⚡ 体力上限 +{value} (剩余 {time_str})")
+            else:
+                lines.append(f"  {name} +{round((value - 1) * 100)}% (剩余 {time_str})")
         
         return "\n".join(lines)
 

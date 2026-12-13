@@ -35,6 +35,7 @@ from .constants import (
 )
 from .damage_calculator import DamageCalculator
 from .effect_processor import EffectProcessor, targets_self
+from .held_items import HELD_KEY, held_percent, prepare_held_items
 from .item_effects import BATTLE_BUFF_STATS, apply_medicine, clear_field_effects
 from .status_handler import StatusHandler
 from .weather_system import WeatherSystem
@@ -76,7 +77,7 @@ class BattleSystem:
         
         # 初始化子模块
         self.damage_calculator = DamageCalculator(config_manager)
-        self.effect_processor = EffectProcessor()
+        self.effect_processor = EffectProcessor(config_manager)
         self.status_handler = StatusHandler()
         self.weather_system = WeatherSystem(config_manager)
         self.ai_controller = AIController(config_manager)
@@ -114,6 +115,7 @@ class BattleSystem:
         Returns:
             战斗状态
         """
+        prepare_held_items(player_team, self.config)
         return BattleState(
             battle_id=str(uuid.uuid4())[:8],
             battle_type=BattleType.WILD,
@@ -204,6 +206,8 @@ class BattleSystem:
         # BOSS名称
         boss_data["name"] = boss_config.get("name", boss_data["name"])
 
+        prepare_held_items(player_team, self.config)
+
         # 强制天气
         forced_weather = weather
         special_ability = boss_config.get("special_ability", "")
@@ -264,6 +268,18 @@ class BattleSystem:
                 result.winner = "catch"
                 result.caught_monster = catch_result.get("caught_monster", {})
                 battle.is_active = False
+                return result
+            if not catch_result.get("ball_used"):
+                battle.turn_count -= 1
+                return result
+
+            # 精灵球落空，对手趁机行动
+            enemy_result = self._execute_action(battle, self.ai_controller.generate_enemy_action(battle), False)
+            result.messages.extend(enemy_result.get("messages", []))
+            result.actions.append(enemy_result)
+            if not self._check_battle_end(battle, result):
+                result.messages.extend(self._process_turn_end(battle))
+                self._check_battle_end(battle, result)
             return result
 
         # 2. 生成敌方行动
@@ -425,6 +441,12 @@ class BattleSystem:
                     result["messages"].append(f"{attacker_name} 麻痹了，无法行动！")
                     return result
 
+        # 对手携带的装备使行动落空
+        skip_chance = held_percent(defender, "skip_chance")
+        if skip_chance and random.random() * 100 < skip_chance:
+            result["messages"].append(f"{defender_name} 的{defender[HELD_KEY]['name']}扭曲了时空，{attacker_name} 行动失败！")
+            return result
+
         # 获取技能数据
         skill = self.config.get_item("skills", action.skill_id)
         if not skill:
@@ -496,6 +518,13 @@ class BattleSystem:
                     f"[调试] 克制×{damage_result['effectiveness']:.2f}"
                     f" | 暴击:{'是' if damage_result['is_critical'] else '否'}"
                 )
+
+            # 携带装备的追加伤害
+            proc_chance = held_percent(attacker, "proc_chance")
+            if damage > 0 and defender["current_hp"] > 0 and proc_chance and random.random() * 100 < proc_chance:
+                extra = min(defender["current_hp"], max(1, int(damage * held_percent(attacker, "proc_damage") / 100)))
+                defender["current_hp"] -= extra
+                result["messages"].append(f"{attacker[HELD_KEY]['name']}引发雷击，追加 {extra} 点伤害！")
 
             # 吸血效果处理
             drain_percent = attacker.get("_drain_percent", 0)
@@ -689,9 +718,9 @@ class BattleSystem:
         buff_multiplier = 1.0
         buff_msg = ""
         if self.player_manager and battle.player_id:
-            buff_multiplier = await self.player_manager.get_buff_multiplier(battle.player_id, "catch_rate")
+            buff_multiplier = await self.player_manager.get_catch_multiplier(battle.player_id)
             if buff_multiplier > 1.0:
-                buff_msg = f" (🍀+{int((buff_multiplier-1)*100)}%)"
+                buff_msg = f" (🍀+{round((buff_multiplier-1)*100)}%)"
 
         monster_rarity = enemy_monster.get("rarity", 3)
         current_hp = enemy_monster.get("current_hp", 0)
@@ -756,8 +785,17 @@ class BattleSystem:
 
     def _check_battle_end(self, battle: BattleState, result: TurnResult) -> bool:
         """检查战斗是否结束"""
-        from ..formulas import GameFormulas
-        
+        # 携带装备的复活效果，每场战斗每只精灵只判定一次
+        active = battle.player_monster
+        chance = held_percent(active, "revive_chance")
+        if chance and active.get("current_hp", 0) <= 0 and not active[HELD_KEY].get("revive_used"):
+            active[HELD_KEY]["revive_used"] = True
+            if random.random() * 100 < chance:
+                active["current_hp"] = max(1, int(active["max_hp"] * held_percent(active, "revive_hp") / 100))
+                active["status"] = None
+                name = active.get("nickname") or active.get("name", "???")
+                result.messages.append(f"{name} 在{active[HELD_KEY]['name']}的力量中重新站了起来！")
+
         # 检查玩家队伍
         player_available = battle.get_player_available_monsters()
         if not player_available:
@@ -775,7 +813,7 @@ class BattleSystem:
             battle.is_active = False
 
             # 计算奖励
-            self._calculate_battle_rewards(battle)
+            self._calculate_battle_rewards(battle, battle.luck)
             result.messages.append("战斗胜利！")
             return True
 
@@ -795,7 +833,7 @@ class BattleSystem:
 
         return False
 
-    def _calculate_battle_rewards(self, battle: BattleState):
+    def _calculate_battle_rewards(self, battle: BattleState, luck: float = 1.0):
         """计算战斗奖励"""
         from ..formulas import GameFormulas
         
@@ -832,7 +870,7 @@ class BattleSystem:
             drops = rewards.get("drops", [])
 
             for drop in drops:
-                if random.random() < drop.get("chance", 0):
+                if random.random() < drop.get("chance", 0) * luck:
                     battle.items_dropped.append({
                         "item_id": drop.get("item_id"),
                         "amount": drop.get("amount", 1)

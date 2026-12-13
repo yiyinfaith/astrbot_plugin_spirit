@@ -124,6 +124,9 @@ class BattleState:
         "sp_defense": 0, "speed": 0, "accuracy": 0, "evasion": 0
     })
 
+    # 幸运道具对首领掉落率的倍率
+    luck: float = 1.0
+
     # 战斗记录
     exp_gained: int = 0
     coins_gained: int = 0

@@ -20,7 +20,8 @@
       "drops": [
         {"item_id": "精灵球", "amount": 2, "chance": 1.0},
         {"item_id": "治疗药水", "amount": 3, "chance": 0.8},
-        {"item_id": "神秘碎片", "amount": 1, "chance": 0.3}
+        {"item_id": "神秘碎片", "amount": 1, "chance": 0.3},
+        {"item_id": "世界树之叶", "amount": 1, "chance": 0.05}
       ]
     }
   },
@@ -46,7 +47,8 @@
         {"item_id": "高级精灵球", "amount": 2, "chance": 1.0},
         {"item_id": "冰之石", "amount": 1, "chance": 0.6},
         {"item_id": "高级药水", "amount": 3, "chance": 0.8},
-        {"item_id": "神秘碎片", "amount": 2, "chance": 0.4}
+        {"item_id": "神秘碎片", "amount": 2, "chance": 0.4},
+        {"item_id": "远古符文", "amount": 1, "chance": 0.2}
       ]
     }
   },
@@ -72,7 +74,9 @@
         {"item_id": "高级精灵球", "amount": 2, "chance": 1.0},
         {"item_id": "火之石", "amount": 1, "chance": 0.5},
         {"item_id": "高级药水", "amount": 3, "chance": 0.8},
-        {"item_id": "神秘碎片", "amount": 2, "chance": 0.4}
+        {"item_id": "神秘碎片", "amount": 2, "chance": 0.4},
+        {"item_id": "龙之鳞片", "amount": 1, "chance": 0.08},
+        {"item_id": "龙之精华", "amount": 1, "chance": 0.2}
       ]
     }
   },
@@ -82,12 +86,12 @@
     "types": ["water", "ice"],
     "level": 40,
     "base_stats": {
-      "hp": 280,
-      "attack": 75,
-      "defense": 90,
-      "sp_attack": 110,
-      "sp_defense": 95,
-      "speed": 60
+      "hp": 308,
+      "attack": 82,
+      "defense": 99,
+      "sp_attack": 121,
+      "sp_defense": 105,
+      "speed": 66
     },
     "skills": ["冲浪", "冰冻光束", "暴风雪", "水流环"],
     "rewards": {
@@ -99,7 +103,8 @@
         {"item_id": "水之石", "amount": 1, "chance": 0.6},
         {"item_id": "冰之石", "amount": 1, "chance": 0.3},
         {"item_id": "全满药水", "amount": 2, "chance": 0.7},
-        {"item_id": "神秘碎片", "amount": 3, "chance": 0.5}
+        {"item_id": "神秘碎片", "amount": 3, "chance": 0.5},
+        {"item_id": "深渊之心", "amount": 1, "chance": 0.08}
       ]
     }
   },
@@ -125,7 +130,9 @@
         {"item_id": "高级精灵球", "amount": 3, "chance": 1.0},
         {"item_id": "水之石", "amount": 1, "chance": 0.5},
         {"item_id": "全满药水", "amount": 3, "chance": 0.85},
-        {"item_id": "神秘碎片", "amount": 3, "chance": 0.55}
+        {"item_id": "神秘碎片", "amount": 3, "chance": 0.55},
+        {"item_id": "远古符文", "amount": 1, "chance": 0.3},
+        {"item_id": "龙之精华", "amount": 1, "chance": 0.3}
       ]
     }
   },
@@ -152,7 +159,9 @@
         {"item_id": "光之石", "amount": 1, "chance": 0.7},
         {"item_id": "全满药水", "amount": 3, "chance": 0.9},
         {"item_id": "神秘碎片", "amount": 4, "chance": 0.6},
-        {"item_id": "经验糖果L", "amount": 2, "chance": 0.5}
+        {"item_id": "经验糖果L", "amount": 2, "chance": 0.5},
+        {"item_id": "星辰之沙", "amount": 1, "chance": 0.5},
+        {"item_id": "钻石礼包大", "amount": 1, "chance": 0.1}
       ]
     }
   },
@@ -162,12 +171,12 @@
     "types": ["electric", "light"],
     "level": 50,
     "base_stats": {
-      "hp": 300,
-      "attack": 95,
-      "defense": 80,
-      "sp_attack": 125,
-      "sp_defense": 85,
-      "speed": 120
+      "hp": 270,
+      "attack": 86,
+      "defense": 72,
+      "sp_attack": 112,
+      "sp_defense": 76,
+      "speed": 108
     },
     "skills": ["十万伏特", "圣光术", "高速移动", "电磁波"],
     "rewards": {
@@ -175,12 +184,14 @@
       "coins": 2000,
       "diamonds": 40,
       "drops": [
-        {"item_id": "大师球", "amount": 1, "chance": 0.5},
+        {"item_id": "大师球", "amount": 1, "chance": 0.1},
         {"item_id": "雷之石", "amount": 1, "chance": 0.7},
         {"item_id": "光之石", "amount": 1, "chance": 0.3},
         {"item_id": "全满药水", "amount": 3, "chance": 0.9},
         {"item_id": "神秘碎片", "amount": 5, "chance": 0.6},
-        {"item_id": "经验糖果L", "amount": 2, "chance": 0.5}
+        {"item_id": "经验糖果L", "amount": 2, "chance": 0.5},
+        {"item_id": "雷神之锤碎片", "amount": 1, "chance": 0.1},
+        {"item_id": "钻石礼包大", "amount": 1, "chance": 0.1}
       ]
     }
   },
@@ -190,12 +201,12 @@
     "types": ["fire", "dark"],
     "level": 50,
     "base_stats": {
-      "hp": 350,
-      "attack": 110,
-      "defense": 85,
-      "sp_attack": 130,
-      "sp_defense": 80,
-      "speed": 90
+      "hp": 385,
+      "attack": 121,
+      "defense": 94,
+      "sp_attack": 143,
+      "sp_defense": 88,
+      "speed": 99
     },
     "skills": ["暗黑火焰", "喷射火焰", "地震", "剑舞"],
     "rewards": {
@@ -203,12 +214,14 @@
       "coins": 2500,
       "diamonds": 50,
       "drops": [
-        {"item_id": "大师球", "amount": 1, "chance": 0.6},
+        {"item_id": "大师球", "amount": 1, "chance": 0.1},
         {"item_id": "火之石", "amount": 2, "chance": 0.8},
         {"item_id": "暗之石", "amount": 1, "chance": 0.4},
         {"item_id": "全满药水", "amount": 4, "chance": 1.0},
         {"item_id": "神秘碎片", "amount": 5, "chance": 0.7},
-        {"item_id": "经验糖果L", "amount": 3, "chance": 0.6}
+        {"item_id": "经验糖果L", "amount": 3, "chance": 0.6},
+        {"item_id": "凤凰羽毛", "amount": 1, "chance": 0.1},
+        {"item_id": "星辰之沙", "amount": 1, "chance": 0.5}
       ]
     }
   },
@@ -218,12 +231,12 @@
     "types": ["dark"],
     "level": 60,
     "base_stats": {
-      "hp": 400,
-      "attack": 120,
-      "defense": 100,
-      "sp_attack": 140,
-      "sp_defense": 110,
-      "speed": 95
+      "hp": 360,
+      "attack": 108,
+      "defense": 90,
+      "sp_attack": 126,
+      "sp_defense": 99,
+      "speed": 86
     },
     "skills": ["暗影球", "暗黑火焰", "恶意追击", "地震"],
     "rewards": {
@@ -231,12 +244,15 @@
       "coins": 3500,
       "diamonds": 80,
       "drops": [
-        {"item_id": "大师球", "amount": 1, "chance": 0.8},
+        {"item_id": "大师球", "amount": 1, "chance": 0.15},
         {"item_id": "暗之石", "amount": 1, "chance": 0.9},
         {"item_id": "传说碎片", "amount": 3, "chance": 0.7},
         {"item_id": "全满药水", "amount": 5, "chance": 1.0},
         {"item_id": "经验糖果XL", "amount": 1, "chance": 0.5},
-        {"item_id": "满复活药", "amount": 2, "chance": 0.6}
+        {"item_id": "满复活药", "amount": 2, "chance": 0.6},
+        {"item_id": "暗影球", "amount": 1, "chance": 0.5},
+        {"item_id": "传说宝箱", "amount": 1, "chance": 0.2},
+        {"item_id": "星辰之沙", "amount": 1, "chance": 0.6}
       ]
     }
   },
@@ -246,12 +262,12 @@
     "types": ["light", "electric"],
     "level": 65,
     "base_stats": {
-      "hp": 420,
-      "attack": 100,
-      "defense": 95,
-      "sp_attack": 150,
-      "sp_defense": 120,
-      "speed": 130
+      "hp": 294,
+      "attack": 70,
+      "defense": 66,
+      "sp_attack": 105,
+      "sp_defense": 84,
+      "speed": 91
     },
     "skills": ["神圣光辉", "闪电链", "高速移动", "圣光术"],
     "rewards": {
@@ -259,13 +275,15 @@
       "coins": 4000,
       "diamonds": 100,
       "drops": [
-        {"item_id": "大师球", "amount": 2, "chance": 0.8},
+        {"item_id": "大师球", "amount": 1, "chance": 0.2},
         {"item_id": "光之石", "amount": 2, "chance": 0.9},
         {"item_id": "雷之石", "amount": 1, "chance": 0.7},
         {"item_id": "全满药水", "amount": 5, "chance": 1.0},
         {"item_id": "传说碎片", "amount": 3, "chance": 0.8},
-        {"item_id": "经验糖果XL", "amount": 2, "chance": 0.6},
-        {"item_id": "满复活药", "amount": 2, "chance": 0.7}
+        {"item_id": "经验糖果XL", "amount": 1, "chance": 0.6},
+        {"item_id": "满复活药", "amount": 1, "chance": 0.5},
+        {"item_id": "传说宝箱", "amount": 1, "chance": 0.25},
+        {"item_id": "星辰之沙", "amount": 2, "chance": 0.5}
       ]
     }
   },
@@ -275,12 +293,12 @@
     "types": ["dark", "light"],
     "level": 80,
     "base_stats": {
-      "hp": 500,
-      "attack": 140,
-      "defense": 120,
-      "sp_attack": 160,
-      "sp_defense": 130,
-      "speed": 110
+      "hp": 400,
+      "attack": 112,
+      "defense": 96,
+      "sp_attack": 128,
+      "sp_defense": 104,
+      "speed": 88
     },
     "skills": ["暗黑火焰", "神圣光辉", "地震", "暴风雪"],
     "rewards": {
@@ -288,15 +306,17 @@
       "coins": 8000,
       "diamonds": 200,
       "drops": [
-        {"item_id": "大师球", "amount": 3, "chance": 1.0},
+        {"item_id": "大师球", "amount": 1, "chance": 0.4},
         {"item_id": "暗之石", "amount": 2, "chance": 0.9},
         {"item_id": "光之石", "amount": 2, "chance": 0.9},
         {"item_id": "传说碎片", "amount": 5, "chance": 1.0},
-        {"item_id": "全满药水", "amount": 10, "chance": 1.0},
-        {"item_id": "经验糖果XL", "amount": 3, "chance": 0.8},
-        {"item_id": "满复活药", "amount": 5, "chance": 0.9}
+        {"item_id": "全满药水", "amount": 5, "chance": 1.0},
+        {"item_id": "经验糖果XL", "amount": 2, "chance": 0.7},
+        {"item_id": "满复活药", "amount": 2, "chance": 0.7},
+        {"item_id": "混沌宝珠", "amount": 1, "chance": 0.1},
+        {"item_id": "时空碎片", "amount": 1, "chance": 0.1},
+        {"item_id": "传说宝箱", "amount": 1, "chance": 0.4}
       ]
     }
   }
 }
-

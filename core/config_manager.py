@@ -5,6 +5,7 @@
 增强错误处理：JSON解析失败时保留旧配置，避免数据丢失
 """
 
+import hashlib
 import json
 import shutil
 import asyncio
@@ -13,6 +14,24 @@ from typing import Dict, Optional, Callable, List, Set
 from threading import Lock
 import time
 from astrbot.api import logger
+
+
+# 历史版本默认配置的指纹：运行时文件与其一致说明用户没有改过，可安全升级到新默认值
+LEGACY_DEFAULT_HASHES: Dict[str, Set[str]] = {
+    "items": {"fe4a69a7c3814a06"},
+    "bosses": {"dd94fe6ab4d37929"},
+    "regions": {"8b905426bea458e9"},
+    "catch_config": {"db7c60a116409202"},
+}
+
+
+def config_fingerprint(data: Dict) -> str:
+    """配置内容指纹（忽略加载时自动补上的 id 与排版差异）"""
+    clean = {
+        k: {a: b for a, b in v.items() if a != "id"} if isinstance(v, dict) else v
+        for k, v in data.items()
+    }
+    return hashlib.sha256(json.dumps(clean, ensure_ascii=False, sort_keys=True).encode()).hexdigest()[:16]
 
 
 class ConfigLoadError(Exception):
@@ -69,6 +88,9 @@ class ConfigManager:
         # 更新回调（支持同步和异步回调）
         self._update_callbacks: List[Callable] = []
 
+        # 本次启动中随插件更新而自动升级的配置
+        self.upgraded_configs: Set[str] = set()
+
         # 初始化配置文件（同步，仅在启动时执行一次）
         self._init_config_files()
 
@@ -76,13 +98,39 @@ class ConfigManager:
         self._reload_all_sync()
 
     def _init_config_files(self):
-        """初始化配置文件，如果不存在则从默认目录复制"""
+        """初始化配置文件：不存在则从默认目录复制；用户没有改过的旧默认配置升级到新默认值"""
+        marker = self.data_path / ".defaults.json"
+        try:
+            applied = json.loads(marker.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            applied = {}
+        known = dict(applied)
+
         for config_name, filename in self.CONFIG_FILES.items():
             target_file = self.data_path / filename
             default_file = self.default_data_path / f"default_{filename}"
 
-            if not target_file.exists() and default_file.exists():
+            if not default_file.exists():
+                continue
+            default_hash = config_fingerprint(json.loads(default_file.read_text(encoding="utf-8")))
+            if not target_file.exists():
                 shutil.copy(default_file, target_file)
+                applied[config_name] = default_hash
+                continue
+            try:
+                current_hash = config_fingerprint(json.loads(target_file.read_text(encoding="utf-8")))
+            except (OSError, ValueError, AttributeError):
+                continue  # 文件损坏时交给加载流程处理，不覆盖
+            if current_hash == default_hash:
+                applied[config_name] = default_hash
+            elif current_hash == applied.get(config_name) or current_hash in LEGACY_DEFAULT_HASHES.get(config_name, ()):
+                shutil.copy(default_file, target_file)
+                applied[config_name] = default_hash
+                self.upgraded_configs.add(config_name)
+                logger.info(f"⬆️ 配置 {config_name} 未被修改过，已更新到新版默认值")
+
+        if applied != known:
+            marker.write_text(json.dumps(applied, indent=2), encoding="utf-8")
 
     def _sync_defaults_sync(self) -> Dict[str, int]:
         """将默认数据中缺失的键补齐到运行时配置中，不覆盖已有自定义项。"""

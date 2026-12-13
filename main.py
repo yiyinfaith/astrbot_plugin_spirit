@@ -71,6 +71,8 @@ class SpiritGamePlugin(Star):
             default_data_path=self.default_data_path,
         )
         self.db = Database(self.plugin_data_path / "game.db")
+        if "items" in self.game_config.upgraded_configs:
+            self.db.rename_item("VIP体力药水", "大体力药水")
         self.player_manager = PlayerManager(self.db, self.game_config)
         self.battle_system = BattleSystem(self.game_config, self.player_manager)
         self.world_manager = WorldManager(self.game_config)
@@ -115,6 +117,7 @@ class SpiritGamePlugin(Star):
         self.max_team_size = _safe_int(game_settings.get("max_team_size"), 3, 1, 6)
         self.max_monster_capacity = _safe_int(game_settings.get("max_monster_capacity"), 100, 6, 9999)
         self.heal_cost = _safe_int(game_settings.get("heal_cost"), 100, 0, 1000000)
+        self.heal_cost_per_level = _safe_int(game_settings.get("heal_cost_per_level"), 5, 0, 100000)
         self.battle_stamina_cost = _safe_int(game_settings.get("battle_stamina_cost"), 5, 0, 1000)
 
         # 每日签到奖励设置
@@ -128,8 +131,6 @@ class SpiritGamePlugin(Star):
 
         # 战斗与成长倍率
         battle_settings = cfg.get("battle_settings") if isinstance(cfg.get("battle_settings"), dict) else {}
-        self.battle_timeout = _safe_int(battle_settings.get("battle_timeout"), 180, 30, 3600)
-        self.explore_timeout = _safe_int(battle_settings.get("explore_timeout"), 300, 30, 7200)
         self.exp_multiplier = _safe_float(battle_settings.get("exp_multiplier"), 1.0, 0.1, 100.0)
         self.coin_multiplier = _safe_float(battle_settings.get("coin_multiplier"), 1.0, 0.1, 100.0)
         self.catch_rate_multiplier = _safe_float(battle_settings.get("catch_rate_multiplier"), 1.0, 0.1, 20.0)
@@ -220,6 +221,7 @@ class SpiritGamePlugin(Star):
             "max_team_size": self.max_team_size,
             "max_monster_capacity": self.max_monster_capacity,
             "heal_cost": self.heal_cost,
+            "heal_cost_per_level": self.heal_cost_per_level,
             "battle_stamina_cost": self.battle_stamina_cost,
             "daily_reward_enabled": self.daily_reward_enabled,
             "exp_multiplier": self.exp_multiplier,
@@ -304,8 +306,16 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵详情")
     async def cmd_detail(self, event: AstrMessageEvent, target: str = "1"):
-        """填序号看自己的精灵，填名称查精灵、道具、技能或首领资料"""
+        """填序号或名称查看精灵全部资料，也可查道具、技能或首领"""
         async for result in self._guard(event, self.monster_handlers.cmd_detail(event, target)):
+            yield result
+
+    @filter.command("精灵学习")
+    async def cmd_learn(self, event: AstrMessageEvent, index: int = 0, skill_name: str = "", slot: int = 0):
+        """查看可学习的技能，学习或替换技能"""
+        async for result in self._guard(
+            event, self.monster_handlers.cmd_learn(event, index, skill_name, slot), allow_in_battle=False
+        ):
             yield result
 
     @filter.command("精灵队伍")
@@ -423,9 +433,9 @@ class SpiritGamePlugin(Star):
             yield result
 
     @filter.command("精灵使用")
-    async def cmd_use_item(self, event: AstrMessageEvent, item_name: str = "", target: int = 1):
+    async def cmd_use_item(self, event: AstrMessageEvent, item_name: str = "", target: int = 1, extra: str = ""):
         """使用物品"""
-        async for result in self._guard(event, self.player_handlers.cmd_use_item(event, item_name, target)):
+        async for result in self._guard(event, self.player_handlers.cmd_use_item(event, item_name, target, extra)):
             yield result
 
     # ==================== 生命周期 ====================

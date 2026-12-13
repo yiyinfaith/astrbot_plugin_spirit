@@ -30,6 +30,7 @@ def test_metadata_and_schema_integrity():
     schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
     assert "web_admin" not in schema
     assert "command_prefix" not in schema
+    assert not any(k.endswith("_timeout") for k in schema["battle_settings"]["items"])
     assert "game_action_prefix" not in schema["map_settings"]["items"]
     assert set(schema.keys()) == {"game_settings", "daily_reward", "battle_settings", "map_settings", "debug"}
 
@@ -57,8 +58,8 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
             if hasattr(fn, "_event_message_type"):
                 event_listeners.append(attr)
 
-        # 27 条标准指令+ 1 条坐标正则，无全局监听器
-        assert len(cmd_names) == 27
+        # 28 条标准指令 + 1 条坐标正则，无全局监听器
+        assert len(cmd_names) == 28
         assert regex_patterns == [r"^[A-Ha-h][1-8]$"]
         assert event_listeners == []
         for name in cmd_names + aliases:
