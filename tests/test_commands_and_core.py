@@ -58,7 +58,7 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
                 event_listeners.append(attr)
 
         # 27 条标准指令，无正则与全局监听器
-        assert len(cmd_names) == 27
+        assert len(cmd_names) == 28
         assert regex_patterns == []
         assert event_listeners == []
         for name in cmd_names + aliases:
@@ -102,7 +102,7 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
         assert "重载配置" not in help_text
         assert "统计" not in help_text
         assert "有bug" not in help_text
-        assert "精灵战斗" in help_text
+        assert "精灵历练" in help_text
         assert "精灵切换" in help_text
         assert "精灵道具" in help_text
         assert "精灵退出" in help_text and "精灵爬塔" in help_text
@@ -186,7 +186,7 @@ def test_quick_battle_and_registered_battle_commands(tmp_path):
             assert "没有在战斗中" in str(idle_out[0])
 
             # 1. 发起快速野外战斗（原版此处必崩溃）
-            ev_start = FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")
+            ev_start = FakeEvent("u2", "精灵历练", is_wake=True, consumed_prefix="/")
             out = await run_cmd(plugin.cmd_battle(ev_start))
             assert any("战斗开始" in str(x) for x in out)
             st, _ = await plugin.db.async_get_game_state("u2")
@@ -208,7 +208,7 @@ def test_quick_battle_and_registered_battle_commands(tmp_path):
             assert st2 == ""
 
             # 4. 再次开战并用「精灵退出」退出战斗
-            await run_cmd(plugin.cmd_battle(FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")))
+            await run_cmd(plugin.cmd_battle(FakeEvent("u2", "精灵历练", is_wake=True, consumed_prefix="/")))
             leave_out = await run_cmd(plugin.cmd_exit(FakeEvent("u2", "精灵退出", is_wake=True, consumed_prefix="/")))
             assert any("退出" in str(x) for x in leave_out)
             st3, _ = await plugin.db.async_get_game_state("u2")

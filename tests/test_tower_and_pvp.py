@@ -198,22 +198,22 @@ def test_auto_battle_plays_to_the_end(tmp_path):
         async def scenario():
             await join(plugin, "u", "甲", [("烈焰龙", 30), ("水灵精", 30)])
             pm, send = plugin.player_manager, solo(plugin)
-            assert "没有在战斗中" in await send("精灵技能 自动")
-            assert "精灵技能 自动" in await send("精灵爬塔")
-            out = await send("精灵技能 自动")
+            assert "没有在战斗中" in await send("精灵自动战斗")
+            assert "精灵自动战斗" in await send("精灵爬塔")
+            out = await send("精灵自动战斗")
             assert "自动战斗" in out and "击败了" in out and "首次通过第 1 层" in out and "战斗胜利" in out
             assert not plugin.battle_handlers.has_active_battle("u")
             assert (await pm.get_player("u"))["tower_floor"] == 1
 
-            # 首领战同样可用；出战精灵倒下后由替补接着打，输了给出训练建议
+            # 首领战同样可用；出战精灵倒下后由替补接着打，输了给出历练建议
             plugin.battle_system.auto_win = False
             await pm.update_player("u", {"tower_floor": 49, "stamina": 100})
             await send("精灵爬塔")
             first = current(plugin).player_monster
             first["current_hp"] = 0
-            out = await send("精灵技能 自动")
+            out = await send("精灵自动战斗")
             assert "败给了 沼泽巨兽" in out and out.count("💀") == 3 and "第 50 层挑战失败" in out
-            assert "发送「精灵战斗 草」" in out
+            assert "发送「精灵历练 草」" in out
             assert not any(m["current_hp"] for m in await pm.get_team("u"))
 
         asyncio.run(scenario())
@@ -243,11 +243,11 @@ def test_auto_battle_hands_over_after_turn_limit(tmp_path, monkeypatch):
             send = solo(plugin)
             monkeypatch.setattr(auto_battle, "TURN_LIMIT", 0)
             await send("精灵爬塔")
-            out = await send("精灵技能 自动")
+            out = await send("精灵自动战斗")
             assert "请手动继续" in out and "精灵退出" in out
             assert plugin.battle_handlers.has_active_battle("u")
             await send("精灵退出")
-            out = await send("精灵战斗 3")
+            out = await send("精灵历练 3")
             assert "连打 0 场" in out and "请手动继续" in out
             assert plugin.battle_handlers.has_active_battle("u")
 
@@ -336,7 +336,7 @@ def test_other_commands_wait_while_auto_battle_runs(tmp_path):
             task = asyncio.create_task(send("精灵爬塔 3 5"))
             while not plugin.battle_handlers.auto.is_busy("u"):
                 await asyncio.sleep(0)
-            for cmd in ("精灵退出", "精灵治疗", "精灵战斗", "精灵爬塔 3 5"):
+            for cmd in ("精灵退出", "精灵治疗", "精灵历练", "精灵爬塔 3 5"):
                 assert "自动战斗正在进行" in await send(cmd)
             assert "连打 5 场，胜 5 场" in await task
             assert (await pm.get_player("u"))["stamina"] >= 50
@@ -355,11 +355,11 @@ def test_training_ground_types_rewards_and_loot(tmp_path, monkeypatch):
         async def scenario():
             await register(plugin, level=40)
             pm, send, config = plugin.player_manager, solo(plugin), plugin.game_config
-            for bad in ("精灵战斗 毒", "精灵战斗 11", "精灵战斗 火 很多"):
-                assert "用法：精灵战斗" in await send(bad)
+            for bad in ("精灵历练 毒", "精灵历练 11", "精灵历练 火 很多"):
+                assert "用法：精灵历练" in await send(bad)
             for tid, t in config.types.items():
                 await pm.update_player("u", {"stamina": 100})
-                await send(f"精灵战斗 {t['name']}")
+                await send(f"精灵历练 {t['name']}")
                 foe = current(plugin).enemy_monster
                 assert tid in foe["types"] and 37 <= foe["level"] <= 43
                 await send("精灵退出")
@@ -369,10 +369,10 @@ def test_training_ground_types_rewards_and_loot(tmp_path, monkeypatch):
             await pm.update_player("u", {"stamina": 100})
             before = await pm.get_player("u")
             dust = (await pm.get_inventory("u")).get("精灵之尘", 0)
-            await send("精灵战斗")
+            await send("精灵历练")
             battle = current(plugin)
             level = battle.enemy_monster["level"]
-            out = await send("精灵技能 自动")
+            out = await send("精灵自动战斗")
             assert "战斗胜利" in out and "精灵之尘 x2" in out
             assert f"🎓{level * 20 * 4} 训练师经验" in out
             after = await pm.get_player("u")
@@ -380,8 +380,8 @@ def test_training_ground_types_rewards_and_loot(tmp_path, monkeypatch):
             assert (await pm.get_inventory("u"))["精灵之尘"] == dust + 2
 
             await pm.update_player("u", {"stamina": 100})
-            out = await send("精灵战斗 草 2")
-            assert "训练场（🌿草）：连打 2 场" in out and "精灵之尘×4" in out
+            out = await send("精灵历练 草 2")
+            assert "历练场（🌿草）：连打 2 场" in out and "精灵之尘×4" in out
 
         asyncio.run(scenario())
 
@@ -397,7 +397,7 @@ def test_training_type_unavailable_at_low_level(tmp_path):
             missing = [t for t in config.types if not tower.training_levels(config, team, t)]
             assert missing
             stamina = (await pm.get_player("u"))["stamina"]
-            out = await send(f"精灵战斗 {config.types[missing[0]]['name']}")
+            out = await send(f"精灵历练 {config.types[missing[0]]['name']}")
             assert "遇不到" in out and f"Lv.{tower.type_levels(config, missing[0])[0]}~" in out
             assert (await pm.get_player("u"))["stamina"] == stamina
             assert tower.training_levels(config, team) == [2, 3, 4, 5]
@@ -525,7 +525,7 @@ def test_pvp_invitation(tmp_path, monkeypatch):
             assert "没有等待你回应" in await send("b", "精灵切磋 接受")
 
             # 战斗中不能切磋
-            await send("b", "精灵战斗")
+            await send("b", "精灵历练")
             assert "正在战斗中" in await send("a", "精灵切磋", mentions=("b",))
             await send("b", "精灵退出")
 
@@ -551,7 +551,7 @@ def test_pvp_turns_and_settlement(tmp_path, monkeypatch):
             # 切磋期间的限制
             assert "切磋中不能使用道具" in await send("a", "精灵道具")
             assert "切磋中不能捕捉" in await send("a", "精灵捕捉")
-            assert "正在和玩家切磋" in await send("a", "精灵战斗")
+            assert "正在和玩家切磋" in await send("a", "精灵历练")
             assert "正在和玩家切磋" in await send("a", "精灵爬塔")
             assert "战斗中不能" in await send("a", "精灵治疗")
 
@@ -559,7 +559,7 @@ def test_pvp_turns_and_settlement(tmp_path, monkeypatch):
             first, second = ("a", "b") if turn else ("b", "a")
             assert "还没轮到你" in await send(second, "精灵技能 1")
             assert "所在的群聊" in await send(first, "精灵技能 1", group="g2")
-            assert "切磋中不能自动战斗" in await send(first, "精灵技能 自动")
+            assert "切磋中不能自动战斗" in await send(first, "精灵自动战斗")
             assert "技能序号" in await send(first, "精灵技能 9")
             out = await send(first, "精灵技能 1")
             assert out.startswith(f"@{second}") and "使用了" in out

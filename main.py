@@ -351,9 +351,9 @@ class SpiritGamePlugin(Star):
 
     # ==================== 冒险与战斗指令 ====================
 
-    @filter.command("精灵战斗")
+    @filter.command("精灵历练")
     async def cmd_battle(self, event: AstrMessageEvent, option: str = "", times: str = ""):
-        """训练场：与等级相近的野生精灵战斗，可指定属性，填次数自动连打"""
+        """历练场：与等级相近的野生精灵战斗，可指定属性，填次数自动连打"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle(event, option, times)):
             yield result
 
@@ -378,9 +378,15 @@ class SpiritGamePlugin(Star):
     # ==================== 战斗内操作指令 ====================
 
     @filter.command("精灵技能")
-    async def cmd_battle_skill(self, event: AstrMessageEvent, choice: str = ""):
-        """战斗中释放对应序号（1~4）的技能，填「自动」打到战斗结束"""
-        async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, choice)):
+    async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
+        """战斗中释放对应序号（1~4）的技能"""
+        async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, skill_index)):
+            yield result
+
+    @filter.command("精灵自动战斗")
+    async def cmd_auto_battle(self, event: AstrMessageEvent):
+        """自动出招，把当前的爬塔或历练战斗打到结束"""
+        async for result in self._guard(event, self.battle_handlers.cmd_auto_battle(event)):
             yield result
 
     @filter.command("精灵捕捉")
