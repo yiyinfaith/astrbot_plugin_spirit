@@ -52,16 +52,20 @@ def test_commands_prefix_and_no_admin_commands(tmp_path):
         for name in cmd_names + aliases:
             assert name.startswith("精灵"), f"指令 {name} 未以「精灵」开头"
 
-        # 确认已删除两个原管理员指令
+        # 确认已删除两个原管理员指令及已移除别名
         assert "精灵重载配置" not in cmd_names
         assert "精灵统计" not in cmd_names
         assert "重载配置" not in cmd_names
         assert "统计" not in cmd_names
+        assert "精灵我" not in cmd_names + aliases
+        assert "精灵信息" not in cmd_names + aliases
 
-        # 确认帮助文案不含旧指令组格式或管理员指令
+        # 确认帮助文案不含旧指令组格式、已移除别名或管理员指令
         help_res = asyncio.run(run_cmd(plugin.cmd_help(FakeEvent("u1"))))
         help_text = "\n".join(map(str, help_res))
         assert "/精灵 " not in help_text
+        assert "精灵我" not in help_text
+        assert "精灵信息" not in help_text
         assert "重载配置" not in help_text
         assert "统计" not in help_text
         assert "有bug" not in help_text

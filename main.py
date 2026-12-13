@@ -262,7 +262,7 @@ class SpiritGamePlugin(Star):
         async for result in self._guard(event, self.player_handlers.cmd_start(event)):
             yield result
 
-    @filter.command("精灵状态", alias={"精灵我", "精灵信息"})
+    @filter.command("精灵状态")
     async def cmd_info(self, event: AstrMessageEvent):
         """查看个人训练师信息"""
         async for result in self._guard(event, self.player_handlers.cmd_info(event)):
