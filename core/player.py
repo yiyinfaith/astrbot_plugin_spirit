@@ -167,6 +167,8 @@ class PlayerManager:
             f"📦 精灵: {monster_count}/{self.MAX_MONSTER_CAPACITY}\n"
             f"👥 队伍: {len(team)}/{self.MAX_TEAM_SIZE}\n"
             f"🏆 战绩: {player['wins']}胜 {player['losses']}负 ({win_rate:.1f}%)\n"
+            f"🗼 无尽塔: {player['tower_floor']} 层\n"
+            f"🤺 切磋: {player['pvp_score']} 分（{player['pvp_wins']}胜 {player['pvp_losses']}负）\n"
             f"📍 当前区域: {player['current_region']}\n"
             f"📅 注册: {player['created_at'][:10]}"
             + (f"\n{'─' * 20}\n{buffs_text}" if buffs_text else "")
@@ -518,6 +520,8 @@ class PlayerManager:
             "coins": "💰 金币排行榜",
             "diamonds": "💎 钻石排行榜",
             "monsters": "📦 精灵收集榜",
+            "tower": "🗼 无尽塔排行榜",
+            "pvp": "🤺 切磋积分榜",
         }
 
         title = title_map.get(order_by, "排行榜")
@@ -528,12 +532,13 @@ class PlayerManager:
 
         text = f"{title}\n{'─' * 20}\n"
         medals = ["🥇", "🥈", "🥉"]
-        val_field = "monster_count" if order_by == "monsters" else order_by
+        val_field = {"monsters": "monster_count", "tower": "tower_floor", "pvp": "pvp_score"}.get(order_by, order_by)
+        unit = {"tower": " 层", "pvp": " 分"}.get(order_by, "")
 
         for i, p in enumerate(players):
             rank = medals[i] if i < 3 else f"{i + 1}."
             value = p.get(val_field, 0)
-            text += f"{rank} {p['name']} Lv.{p['level']} - {value}\n"
+            text += f"{rank} {p['name']} Lv.{p['level']} - {value}{unit}\n"
 
         return text
 

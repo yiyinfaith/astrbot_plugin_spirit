@@ -58,8 +58,8 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
             if hasattr(fn, "_event_message_type"):
                 event_listeners.append(attr)
 
-        # 28 条标准指令 + 1 条坐标正则，无全局监听器
-        assert len(cmd_names) == 28
+        # 30 条标准指令 + 1 条坐标正则，无全局监听器
+        assert len(cmd_names) == 30
         assert regex_patterns == [r"^[A-Ha-h][1-8]$"]
         assert event_listeners == []
         for name in cmd_names + aliases:

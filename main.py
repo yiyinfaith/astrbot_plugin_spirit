@@ -13,7 +13,14 @@ from astrbot.core.star.filter.command import GreedyStr
 from .core import BattleSystem, ConfigManager, PlayerManager, WorldManager
 from .core.forward import maybe_forward
 from .database import Database
-from .handlers import BattleHandlers, ExploreHandlers, MonsterHandlers, PlayerHandlers
+from .handlers import (
+    BattleHandlers,
+    ExploreHandlers,
+    MonsterHandlers,
+    PlayerHandlers,
+    PvpHandlers,
+    TowerHandlers,
+)
 from .webui import SpiritAdminAPI
 
 PLUGIN_NAME = "astrbot_plugin_spirit"
@@ -86,6 +93,8 @@ class SpiritGamePlugin(Star):
         self.monster_handlers = MonsterHandlers(self)
         self.battle_handlers = BattleHandlers(self)
         self.explore_handlers = ExploreHandlers(self)
+        self.tower_handlers = TowerHandlers(self)
+        self.pvp_handlers = PvpHandlers(self)
 
         # 注入双向依赖（避免循环引用）
         self.explore_handlers.set_battle_handlers(self.battle_handlers)
@@ -120,6 +129,7 @@ class SpiritGamePlugin(Star):
         self.heal_cost = _safe_int(game_settings.get("heal_cost"), 100, 0, 1000000)
         self.heal_cost_per_level = _safe_int(game_settings.get("heal_cost_per_level"), 5, 0, 100000)
         self.battle_stamina_cost = _safe_int(game_settings.get("battle_stamina_cost"), 5, 0, 1000)
+        self.tower_stamina_cost = _safe_int(game_settings.get("tower_stamina_cost"), 10, 0, 1000)
 
         # 每日签到奖励设置
         daily_reward = cfg.get("daily_reward") if isinstance(cfg.get("daily_reward"), dict) else {}
@@ -224,6 +234,7 @@ class SpiritGamePlugin(Star):
             "heal_cost": self.heal_cost,
             "heal_cost_per_level": self.heal_cost_per_level,
             "battle_stamina_cost": self.battle_stamina_cost,
+            "tower_stamina_cost": self.tower_stamina_cost,
             "daily_reward_enabled": self.daily_reward_enabled,
             "exp_multiplier": self.exp_multiplier,
             "coin_multiplier": self.coin_multiplier,
@@ -380,6 +391,18 @@ class SpiritGamePlugin(Star):
     async def cmd_battle(self, event: AstrMessageEvent):
         """发起快速野外战斗"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle(event)):
+            yield result
+
+    @filter.command("精灵爬塔")
+    async def cmd_tower(self, event: AstrMessageEvent, action: str = ""):
+        """查看无尽塔下一层并领取每日补给，填「挑战」开始挑战"""
+        async for result in self._guard(event, self.tower_handlers.cmd_tower(event, action)):
+            yield result
+
+    @filter.command("精灵切磋")
+    async def cmd_pvp(self, event: AstrMessageEvent, args: GreedyStr):
+        """@玩家 发起切磋，或填「接受」「拒绝」回应邀请"""
+        async for result in self._guard(event, self.pvp_handlers.cmd_pvp(event, args)):
             yield result
 
     @filter.command("精灵退出")

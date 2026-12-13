@@ -23,6 +23,12 @@ class FakePlain:
         return self.text
 
 
+class FakeAt:
+    def __init__(self, qq: Any, name: str = ""):
+        self.qq = qq
+        self.name = name
+
+
 class FakeNode:
     def __init__(self, content: List[Any], uin: str = "0", name: str = ""):
         self.content = list(content)
@@ -65,7 +71,9 @@ class FakeEvent:
         consumed_prefix: str = "",
         platform_name: str = "test",
         self_id: str = "999999",
+        mentions: tuple = (),
     ):
+        self._messages = [FakeAt(uid) for uid in mentions]
         self._sender_id = str(sender_id)
         self.message_str = message_str
         self._sender_name = sender_name
@@ -95,6 +103,9 @@ class FakeEvent:
 
     def get_self_id(self) -> str:
         return self._self_id
+
+    def get_messages(self) -> List[Any]:
+        return self._messages
 
     def get_platform_name(self) -> str:
         return self._platform_name
@@ -234,6 +245,7 @@ def install_astrbot_stub(data_root: Path) -> None:
     comp_mod.Image = FakeImage
     comp_mod.Plain = FakePlain
     comp_mod.Node = FakeNode
+    comp_mod.At = FakeAt
     comp_mod.Nodes = FakeNodes
 
     for name, mod in [

@@ -69,6 +69,9 @@ class BattleRenderer:
         enemy_prefix = "野生 " if battle.enemy_is_wild else ""
         if battle.battle_type == BattleType.BOSS:
             enemy_prefix = "👹 BOSS "
+        elif battle.battle_type == BattleType.TOWER:
+            left = len(battle.get_enemy_available_monsters())
+            enemy_prefix = f"🗼 {battle.enemy_trainer_name}（对手剩余 {left}/{len(battle.enemy_team)}）\n"
 
         enemy_name = enemy_monster.get("nickname") or enemy_monster.get("name", "???")
         enemy_hp_bar = self._get_hp_bar(enemy_monster)
@@ -110,24 +113,30 @@ class BattleRenderer:
         if not skills:
             return "无可用技能"
 
-        lines = ["请选择技能："]
-        for i, skill_id in enumerate(skills, 1):
+        return "\n".join(["请选择技能：", *self.get_skill_lines(player_monster)])
+
+    def get_skill_lines(self, monster: Dict) -> list:
+        """某只精灵的技能列表"""
+        lines = []
+        for i, skill_id in enumerate(monster.get("skills", []), 1):
             skill = self.config.get_item("skills", skill_id)
             if skill:
-                skill_name = skill.get("name", skill_id)
-                skill_type = skill.get("type", "normal")
                 power = skill.get("power", 0)
-                power_text = f"威力:{power}" if power > 0 else "辅助"
-
-                type_config = self.config.get_item("types", skill_type)
-                type_icon = type_config.get("icon", "") if type_config else ""
-
-                lines.append(f"{i}. {skill_name} {type_icon} {power_text}")
+                icon = (self.config.get_item("types", skill.get("type", "normal")) or {}).get("icon", "")
+                lines.append(f"{i}. {skill.get('name', skill_id)} {icon} " + (f"威力:{power}" if power > 0 else "辅助"))
             else:
                 lines.append(f"{i}. {skill_id}")
+        return lines
 
-        return "\n".join(lines)
-    
+    def get_monster_text(self, monster: Dict, suffix: str = "") -> str:
+        """单只精灵的名称、属性、状态与血量（玩家对战用）"""
+        icons = "".join((self.config.get_item("types", t) or {}).get("icon", "") for t in monster.get("types", []))
+        name = monster.get("nickname") or monster.get("name", "???")
+        return (
+            f"{name} {icons}{self._get_status_icon(monster.get('status'))}{suffix}\n"
+            f"HP: {self._get_hp_bar(monster)} {monster.get('current_hp', 0)}/{monster.get('max_hp', 1)}"
+        )
+
     def _get_weather_text(self, battle: "BattleState") -> str:
         """获取天气显示文本"""
         if battle.weather == "clear":

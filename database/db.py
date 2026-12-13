@@ -275,6 +275,10 @@ class Database:
 
 
 
+        # 无尽塔最高层与切磋战绩
+        for name, default in (("tower_floor", 0), ("pvp_score", 1000), ("pvp_wins", 0), ("pvp_losses", 0)):
+            if name not in columns:
+                cursor.execute(f"ALTER TABLE players ADD COLUMN {name} INTEGER DEFAULT {default}")
 
     # ==================== 玩家操作 ====================
 
@@ -536,6 +540,52 @@ class Database:
                     (json.dumps(settings, ensure_ascii=False), user_id)
                 )
                 return limit - used - 1
+
+    def clear_tower_floor(self, user_id: str, floor: int) -> bool:
+        """记录通过无尽塔某层；必须恰好是最高层的下一层，避免重复领奖"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "UPDATE players SET tower_floor = ? WHERE user_id = ? AND COALESCE(tower_floor, 0) = ?",
+                    (floor, user_id, floor - 1)
+                )
+                return cursor.rowcount > 0
+
+    def record_pvp(self, winner_id: str, loser_id: str, k: int = 32) -> Optional[Tuple[int, int, int]]:
+        """按 Elo 规则结算切磋积分，返回 (变动分数, 胜者新积分, 败者新积分)"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT user_id, COALESCE(pvp_score, 1000) AS score FROM players WHERE user_id IN (?, ?)",
+                    (winner_id, loser_id)
+                )
+                scores = {row["user_id"]: row["score"] for row in cursor.fetchall()}
+                if len(scores) != 2:
+                    return None
+                expected = 1 / (1 + 10 ** ((scores[loser_id] - scores[winner_id]) / 400))
+                delta = max(1, round(k * (1 - expected)))
+                win, lose = scores[winner_id] + delta, max(0, scores[loser_id] - delta)
+                cursor.execute(
+                    "UPDATE players SET pvp_score = ?, pvp_wins = COALESCE(pvp_wins, 0) + 1 WHERE user_id = ?",
+                    (win, winner_id)
+                )
+                cursor.execute(
+                    "UPDATE players SET pvp_score = ?, pvp_losses = COALESCE(pvp_losses, 0) + 1 WHERE user_id = ?",
+                    (lose, loser_id)
+                )
+                return delta, win, lose
+
+    def find_players(self, query: str) -> List[Dict]:
+        """按用户 ID 或玩家名精确查找"""
+        with self._lock:
+            with self._get_connection() as conn:
+                cursor = conn.cursor()
+                cursor.execute(
+                    "SELECT user_id, name FROM players WHERE user_id = ? OR name = ? LIMIT 5", (query, query)
+                )
+                return [dict(row) for row in cursor.fetchall()]
 
     def change_max_stamina(self, user_id: str, delta: int, old_buffs: str, new_buffs: str) -> bool:
         """增减体力上限并同时更新增益记录；增益已被其他操作改动时放弃，避免重复增减"""
@@ -900,7 +950,11 @@ class Database:
             "coins": "p.coins DESC, p.level DESC",
             "diamonds": "p.diamonds DESC, p.level DESC",
             "monsters": "monster_count DESC, p.level DESC",
+            "tower": "p.tower_floor DESC, p.level ASC",
+            "pvp": "p.pvp_score DESC, p.pvp_wins DESC",
         }
+        # 没参加过的玩家不上这两个榜
+        where = {"tower": "WHERE p.tower_floor > 0", "pvp": "WHERE p.pvp_wins + p.pvp_losses > 0"}.get(order_by, "")
         order_sql = order_clauses.get(order_by, order_clauses["wins"])
 
         with self._lock:
@@ -909,8 +963,10 @@ class Database:
                 cursor.execute(f'''
                     SELECT p.user_id, p.name, p.level, p.exp, p.wins, p.losses,
                            p.coins, p.diamonds, p.stamina, p.max_stamina,
+                           p.tower_floor, p.pvp_score, p.pvp_wins, p.pvp_losses,
                            (SELECT COUNT(*) FROM monsters WHERE owner_id = p.user_id) AS monster_count
                     FROM players p
+                    {where}
                     ORDER BY {order_sql}
                     LIMIT ?
                 ''', (limit,))
@@ -1294,6 +1350,18 @@ class Database:
     async def async_use_daily_quota(self, user_id: str, key: str, limit: int) -> int:
         """[异步] 占用一次当日次数"""
         return await asyncio.to_thread(self.use_daily_quota, user_id, key, limit)
+
+    async def async_clear_tower_floor(self, user_id: str, floor: int) -> bool:
+        """[异步] 记录通过无尽塔某层"""
+        return await asyncio.to_thread(self.clear_tower_floor, user_id, floor)
+
+    async def async_record_pvp(self, winner_id: str, loser_id: str) -> Optional[Tuple[int, int, int]]:
+        """[异步] 结算切磋积分"""
+        return await asyncio.to_thread(self.record_pvp, winner_id, loser_id)
+
+    async def async_find_players(self, query: str) -> List[Dict]:
+        """[异步] 按 ID 或名字查找玩家"""
+        return await asyncio.to_thread(self.find_players, query)
 
     async def async_change_max_stamina(self, user_id: str, delta: int, old_buffs: str, new_buffs: str) -> bool:
         """[异步] 增减体力上限"""

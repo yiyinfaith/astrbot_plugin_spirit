@@ -44,6 +44,12 @@
         "type": "int",
         "default": 5,
         "hint": "使用「精灵战斗」发起一次快速野外战斗消耗的体力"
+      },
+      "tower_stamina_cost": {
+        "description": "爬塔体力消耗",
+        "type": "int",
+        "default": 10,
+        "hint": "使用「精灵爬塔 挑战」挑战一层无尽塔消耗的体力"
       }
     }
   },

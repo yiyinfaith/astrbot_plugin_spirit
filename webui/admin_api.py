@@ -941,7 +941,7 @@ class SpiritAdminAPI:
     async def rankings(self, query: dict, _body: dict) -> dict:
         kind = _text(query.get("kind")) or "wins"
         limit = _int(query.get("limit"), "条数", default=30, minimum=1, maximum=100)
-        valid = {"wins", "level", "coins", "diamonds", "monsters"}
+        valid = {"wins", "level", "coins", "diamonds", "monsters", "tower", "pvp"}
         if kind not in valid:
             kind = "wins"
         rows = await self.p.db.async_get_leaderboard(kind, limit)

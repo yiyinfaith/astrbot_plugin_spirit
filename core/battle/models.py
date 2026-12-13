@@ -15,6 +15,7 @@ class BattleType(Enum):
     BOSS = "boss"           # BOSS战
     PVP = "pvp"             # 玩家对战
     TRAINER = "trainer"     # NPC训练师
+    TOWER = "tower"         # 无尽塔
 
 
 class ActionType(Enum):
@@ -77,7 +78,7 @@ class TurnResult:
     enemy_monster_fainted: bool = False
     caught_monster: Dict = field(default_factory=dict)  # 捕获的精灵数据
     battle_ended: bool = False
-    winner: str = ""  # "player" / "enemy" / "catch" / ""
+    winner: str = ""  # "player" / "enemy" / "catch" / "draw" / ""
 
 
 @dataclass
@@ -126,6 +127,9 @@ class BattleState:
 
     # 幸运道具对首领掉落率的倍率
     luck: float = 1.0
+
+    # 玩家对战：本回合还未行动的一方（True 为 player 方），按顺序轮流出手
+    pvp_queue: List[bool] = field(default_factory=list)
 
     # 战斗记录
     exp_gained: int = 0

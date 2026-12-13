@@ -232,6 +232,108 @@ class BattleSystem:
             can_catch=False,
         )
 
+    def create_tower_battle(
+        self, player_id: str, player_team: List[Dict], enemies: List[Dict], weather: str, title: str
+    ) -> BattleState:
+        """创建无尽塔战斗，player_team 应为满血副本"""
+        prepare_held_items(player_team, self.config)
+        return BattleState(
+            battle_id=str(uuid.uuid4())[:8],
+            battle_type=BattleType.TOWER,
+            player_id=player_id,
+            player_team=player_team,
+            enemy_team=enemies,
+            enemy_is_wild=False,
+            enemy_trainer_name=title,
+            weather=weather,
+            can_catch=False,
+        )
+
+    def create_pvp_battle(self, player_id: str, player_team: List[Dict], enemy_team: List[Dict]) -> BattleState:
+        """创建玩家对战，双方队伍均应为满血副本"""
+        prepare_held_items(player_team, self.config)
+        prepare_held_items(enemy_team, self.config)
+        return BattleState(
+            battle_id=str(uuid.uuid4())[:8],
+            battle_type=BattleType.PVP,
+            player_id=player_id,
+            player_team=player_team,
+            enemy_team=enemy_team,
+            enemy_is_wild=False,
+            can_catch=False,
+            turn_count=1,
+        )
+
+    # ==================== 玩家对战（轮流出手） ====================
+
+    def next_pvp_actor(self, battle: BattleState) -> tuple:
+        """返回 (轮到 player 方吗, 是否必须换上替补)；新回合开始时由速度决定先后"""
+        for is_player in (True, False):
+            if self._side_monster(battle, is_player).get("current_hp", 0) <= 0:
+                return is_player, True
+        if not battle.pvp_queue:
+            first = self._is_player_faster(battle)
+            battle.pvp_queue = [first, not first]
+        return battle.pvp_queue[0], False
+
+    def process_pvp_action(self, battle: BattleState, action: BattleAction, is_player: bool) -> TurnResult:
+        """
+        执行一方的行动。调用前须用 next_pvp_actor 确认轮到该方。
+        双方都行动后结算天气、异常等回合末效果；守护持续到对手下一次行动为止。
+        """
+        result = TurnResult(turn_number=battle.turn_count, weather=battle.weather)
+        actor = self._side_monster(battle, is_player)
+        opponent = self._side_monster(battle, not is_player)
+
+        # 替补上场不占用行动
+        if actor.get("current_hp", 0) <= 0:
+            result.messages.extend(self._execute_switch(battle, action, is_player)["messages"])
+            return result
+
+        battle.pvp_queue.pop(0)
+        result.messages.extend(self._execute_action(battle, action, is_player)["messages"])
+        opponent.pop("_protected", None)
+        if not actor.get("_protected"):
+            actor.pop("_protect_streak", None)
+        if self._check_pvp_end(battle, result, is_player):
+            return result
+
+        # 倒下的一方失去本回合剩余的行动
+        battle.pvp_queue = [
+            side for side in battle.pvp_queue if self._side_monster(battle, side).get("current_hp", 0) > 0
+        ]
+        if not battle.pvp_queue:
+            guards = [
+                (m, {k: m[k] for k in ("_protected", "_protect_streak") if k in m})
+                for m in (battle.player_monster, battle.enemy_monster)
+            ]
+            result.messages.extend(self._process_turn_end(battle))
+            for monster, guard in guards:
+                monster.update(guard)
+            if not self._check_pvp_end(battle, result, None):
+                battle.turn_count += 1
+        return result
+
+    def _check_pvp_end(self, battle: BattleState, result: TurnResult, actor_is_player: Optional[bool]) -> bool:
+        """actor_is_player 为刚行动的一方：双方同时全倒时判其获胜，回合末同时全倒则为平局"""
+        self._try_revive(battle.player_monster, result)
+        self._try_revive(battle.enemy_monster, result)
+        player_alive = bool(battle.get_player_available_monsters())
+        enemy_alive = bool(battle.get_enemy_available_monsters())
+        if player_alive and enemy_alive:
+            return False
+        if player_alive != enemy_alive:
+            result.winner = "player" if player_alive else "enemy"
+        else:
+            result.winner = "draw" if actor_is_player is None else "player" if actor_is_player else "enemy"
+        result.battle_ended = True
+        battle.is_active = False
+        return True
+
+    @staticmethod
+    def _side_monster(battle: BattleState, is_player: bool) -> Dict:
+        return (battle.player_monster if is_player else battle.enemy_monster) or {}
+
     # ==================== 回合处理 ====================
 
     async def process_turn(
@@ -361,6 +463,12 @@ class BattleSystem:
                 return (enemy_action, player_action, False)
 
         # 优先度相同，比较速度
+        if self._is_player_faster(battle):
+            return (player_action, enemy_action, True)
+        return (enemy_action, player_action, False)
+
+    def _is_player_faster(self, battle: BattleState) -> bool:
+        """比较双方当前速度（含麻痹减速），相同则随机"""
         player_speed = self.damage_calculator.get_effective_stat(battle, True, "speed")
         enemy_speed = self.damage_calculator.get_effective_stat(battle, False, "speed")
 
@@ -375,14 +483,8 @@ class BattleSystem:
 
         # 速度相同随机
         if player_speed == enemy_speed:
-            player_first = random.random() < 0.5
-        else:
-            player_first = player_speed > enemy_speed
-
-        if player_first:
-            return (player_action, enemy_action, True)
-        else:
-            return (enemy_action, player_action, False)
+            return random.random() < 0.5
+        return player_speed > enemy_speed
 
     def _execute_action(
         self,
@@ -410,6 +512,7 @@ class BattleSystem:
     ) -> Dict:
         """执行技能"""
         result = {"success": True, "messages": [], "damage": 0}
+        auto_win = is_player and self.auto_win and battle.battle_type != BattleType.PVP
 
         attacker = battle.player_monster if is_player else battle.enemy_monster
         defender = battle.enemy_monster if is_player else battle.player_monster
@@ -424,7 +527,7 @@ class BattleSystem:
 
         # 检查状态是否允许行动（调试自动胜利时玩家免控）
         status = attacker.get("status")
-        if not (is_player and self.auto_win):
+        if not auto_win:
             if status in ["sleep", "freeze"]:
                 wake_chance = SLEEP_WAKE_CHANCE if status == "sleep" else FREEZE_THAW_CHANCE
                 if random.random() < wake_chance:
@@ -460,13 +563,13 @@ class BattleSystem:
         effects = skill.get("effects") or []
         hits_enemy = skill.get("power", 0) > 0 or any(not targets_self(e) for e in effects)
 
-        if hits_enemy and defender.get("_protected") and not (is_player and self.auto_win):
+        if hits_enemy and defender.get("_protected") and not auto_win:
             result["messages"].append(f"{defender_name} 守护住了自己！")
             return result
 
         # 命中判定（调试自动胜利时必中；只对自己生效的技能不受命中影响）
         accuracy = skill.get("accuracy", 100)
-        if hits_enemy and not (is_player and self.auto_win) and not self.damage_calculator.check_hit(battle, is_player, accuracy):
+        if hits_enemy and not auto_win and not self.damage_calculator.check_hit(battle, is_player, accuracy):
             result["messages"].append("但是没有命中！")
             result["is_missed"] = True
             return result
@@ -481,7 +584,7 @@ class BattleSystem:
             )
 
             damage = damage_result["damage"]
-            if is_player and self.auto_win:
+            if auto_win:
                 damage = max(damage, defender.get("current_hp", 0) + defender.get("_shield", 0))
             result["damage"] = damage
             result["is_critical"] = damage_result["is_critical"]
@@ -549,7 +652,7 @@ class BattleSystem:
         result["messages"].extend(effect_messages)
 
         # 调试自动胜利下若使用的是变化类技能也直接击败敌方
-        if is_player and self.auto_win and defender.get("current_hp", 0) > 0:
+        if auto_win and defender.get("current_hp", 0) > 0:
             defender["current_hp"] = 0
             result["messages"].append(f"{defender_name} 倒下了！")
             result["target_fainted"] = True
@@ -783,18 +886,21 @@ class BattleSystem:
 
         return messages
 
+    def _try_revive(self, monster: Optional[Dict], result: TurnResult) -> None:
+        """携带装备的复活效果，每场战斗每只精灵只判定一次"""
+        chance = held_percent(monster, "revive_chance")
+        if not chance or monster.get("current_hp", 0) > 0 or monster[HELD_KEY].get("revive_used"):
+            return
+        monster[HELD_KEY]["revive_used"] = True
+        if random.random() * 100 < chance:
+            monster["current_hp"] = max(1, int(monster["max_hp"] * held_percent(monster, "revive_hp") / 100))
+            monster["status"] = None
+            name = monster.get("nickname") or monster.get("name", "???")
+            result.messages.append(f"{name} 在{monster[HELD_KEY]['name']}的力量中重新站了起来！")
+
     def _check_battle_end(self, battle: BattleState, result: TurnResult) -> bool:
         """检查战斗是否结束"""
-        # 携带装备的复活效果，每场战斗每只精灵只判定一次
-        active = battle.player_monster
-        chance = held_percent(active, "revive_chance")
-        if chance and active.get("current_hp", 0) <= 0 and not active[HELD_KEY].get("revive_used"):
-            active[HELD_KEY]["revive_used"] = True
-            if random.random() * 100 < chance:
-                active["current_hp"] = max(1, int(active["max_hp"] * held_percent(active, "revive_hp") / 100))
-                active["status"] = None
-                name = active.get("nickname") or active.get("name", "???")
-                result.messages.append(f"{name} 在{active[HELD_KEY]['name']}的力量中重新站了起来！")
+        self._try_revive(battle.player_monster, result)
 
         # 检查玩家队伍
         player_available = battle.get_player_available_monsters()

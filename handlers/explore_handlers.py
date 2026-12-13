@@ -404,6 +404,10 @@ class ExploreHandlers:
         state, state_data = await self.plugin.db.async_get_game_state(user_id)
         if state != "exploring":
             return
+        if self.plugin.pvp_handlers.get_match(user_id):
+            yield event.plain_result("🤺 你正在和玩家切磋，结束后再继续探索")
+            event.stop_event()
+            return
 
         action = event.message_str.strip()
         async for result in self.handle_explore_action(event, user_id, action, state_data):
@@ -533,6 +537,10 @@ class ExploreHandlers:
         指令: 精灵退出
         """
         user_id = event.get_sender_id()
+        match = self.plugin.pvp_handlers.get_match(user_id)
+        if match:
+            yield await self.plugin.pvp_handlers.surrender(event, match, user_id)
+            return
         state, state_data = await self.plugin.db.async_get_game_state(user_id)
 
         if state == "battling" or self.battle_handlers.has_active_battle(user_id):

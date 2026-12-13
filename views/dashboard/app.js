@@ -3,7 +3,7 @@
  * 纯原生 ES Module 单页应用，通过 window.AstrBotPluginView 与插件后端通信。
  */
 
-const ASSET_VERSION = '1.0.0.20261213c';
+const ASSET_VERSION = '1.0.0.20261213d';
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const appEl = document.getElementById('app');
 const noticesEl = document.getElementById('notices');
@@ -1031,6 +1031,8 @@ function renderRankings() {
     ['coins', '金币榜'],
     ['diamonds', '钻石榜'],
     ['monsters', '精灵收集榜'],
+    ['tower', '无尽塔榜'],
+    ['pvp', '切磋榜'],
   ];
 
   const rows = (d.items || []).map((p, idx) => `
@@ -1042,13 +1044,15 @@ function renderRankings() {
       <td class="num">${fmtNum(p.coins)}</td>
       <td class="num">${fmtNum(p.diamonds)}</td>
       <td class="num">${fmtNum(p.monster_count)} 只</td>
-    </tr>`).join('') || '<tr><td colspan="7" class="empty">暂无排行数据</td></tr>';
+      <td class="num">${fmtNum(p.tower_floor)} 层</td>
+      <td class="num">${fmtNum(p.pvp_score)} 分<span class="cell-sub">${p.pvp_wins} 胜 / ${p.pvp_losses} 负</span></td>
+    </tr>`).join('') || '<tr><td colspan="9" class="empty">暂无排行数据</td></tr>';
 
   return `
     <div class="page-head">
       <div>
         <h2>全服排行榜</h2>
-        <p>实时展示全服玩家五维度榜单 Top 30。</p>
+        <p>实时展示全服玩家各类榜单 Top 30。</p>
       </div>
       <div class="page-actions">
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
@@ -1060,7 +1064,7 @@ function renderRankings() {
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th class="num">排名</th><th>玩家</th><th class="num">等级</th><th class="num">战绩</th><th class="num">金币</th><th class="num">钻石</th><th class="num">精灵数</th></tr></thead>
+          <thead><tr><th class="num">排名</th><th>玩家</th><th class="num">等级</th><th class="num">战绩</th><th class="num">金币</th><th class="num">钻石</th><th class="num">精灵数</th><th class="num">无尽塔</th><th class="num">切磋</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
