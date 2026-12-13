@@ -3,7 +3,7 @@
  * 纯原生 ES Module 单页应用，通过 window.AstrBotPluginView 与插件后端通信。
  */
 
-const ASSET_VERSION = '1.0.0.20261213d';
+const ASSET_VERSION = '1.0.0.20261213e';
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const appEl = document.getElementById('app');
 const noticesEl = document.getElementById('notices');
@@ -33,7 +33,7 @@ const NAV = [
   { group: '数据配置' },
   { id: 'monsters', label: '精灵图鉴', icon: 'spirit' },
   { id: 'skills', label: '技能库', icon: 'skill' },
-  { id: 'world', label: '区域与首领', icon: 'map' },
+  { id: 'world', label: '无尽塔首领', icon: 'map' },
   { id: 'items', label: '商店与道具', icon: 'shop' },
   { id: 'rules', label: '世界设定', icon: 'rules' },
   { group: '排行与运维' },
@@ -81,7 +81,6 @@ const state = {
   playersQuery: { page: 1, page_size: 15, search: '', sort_by: 'level', state: '' },
   monstersFilter: { search: '', type_filter: '' },
   skillsFilter: { search: '', type_filter: '' },
-  worldTab: 'regions',
   worldSearch: '',
   itemsFilter: { search: '', type_filter: '', shop_only: '' },
   rulesTab: 'natures',
@@ -119,7 +118,6 @@ function typeLabel(tid) {
 }
 
 function stateBadge(st) {
-  if (st === 'exploring') return '<span class="badge warn">探索中</span>';
   if (st === 'battling') return '<span class="badge bad">战斗中</span>';
   return '<span class="badge off">空闲</span>';
 }
@@ -326,7 +324,7 @@ async function loadCurrentView() {
       state.data.skills = await get('config/list', { kind: 'skills', ...state.skillsFilter });
       break;
     case 'world':
-      state.data.world = await get('config/list', { kind: state.worldTab, search: state.worldSearch });
+      state.data.world = await get('config/list', { kind: 'bosses', search: state.worldSearch });
       break;
     case 'items':
       state.data.items = await get('config/list', { kind: 'items', ...state.itemsFilter });
@@ -388,14 +386,14 @@ function renderOverview() {
       <td><strong>${esc(s.name)}</strong><span class="cell-sub code">${esc(s.user_id)}</span></td>
       <td class="num">Lv.${s.level}</td>
       <td>${stateBadge(s.game_state)}</td>
-      <td>${esc(s.game_state_data?.region_name || (s.game_state === 'battling' ? '野外战斗' : '—'))}</td>
+      <td>${esc(s.game_state_data?.tower_floor ? `无尽塔第 ${s.game_state_data.tower_floor} 层` : '野外战斗')}</td>
       <td class="nowrap">${esc(s.updated_at || '')}</td>
       <td>
         <div class="row-actions">
           <button type="button" class="danger-text" data-action="player-reset-state" data-id="${esc(s.user_id)}" data-name="${esc(s.name)}">重置状态</button>
         </div>
       </td>
-    </tr>`).join('') || '<tr><td colspan="6" class="empty">当前没有进行中的探索或战斗会话</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="6" class="empty">当前没有进行中的战斗</td></tr>';
 
   const makeRankRows = (list, field, unit) => list.map((p, idx) => `
     <div class="row">
@@ -410,7 +408,7 @@ function renderOverview() {
     <div class="page-head">
       <div>
         <h2>精灵对战总览</h2>
-        <p>实时掌握玩家活跃、精灵资产、经济数据与活跃探索战斗状态。</p>
+        <p>实时掌握玩家活跃、精灵资产、经济数据与进行中的战斗。</p>
       </div>
       <div class="page-actions">
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
@@ -422,7 +420,7 @@ function renderOverview() {
         <div class="metric">
           <span>注册玩家</span>
           <strong>${fmtNum(m.player_count)}</strong>
-          <small>探索中 ${fmtNum(m.exploring_count)} · 战斗中 ${fmtNum(m.battling_count)}</small>
+          <small>战斗中 ${fmtNum(m.battling_count)} · 其中爬塔 ${fmtNum(m.tower_count)}</small>
         </div>
         <div class="metric">
           <span>精灵实例总数</span>
@@ -448,8 +446,8 @@ function renderOverview() {
           <small>属性 ${fmtNum(c.types)} 种</small>
         </div>
         <div class="metric">
-          <span>探索区域 / 首领</span>
-          <strong>${fmtNum(c.regions)} / ${fmtNum(c.bosses)}</strong>
+          <span>无尽塔首领</span>
+          <strong>${fmtNum(c.bosses)}</strong>
           <small>天气 ${fmtNum(c.weathers)} 种</small>
         </div>
         <div class="metric">
@@ -467,8 +465,8 @@ function renderOverview() {
       <div class="panel">
         <div class="panel-head">
           <div>
-            <h3>活跃探索与战斗监控</h3>
-            <p>若玩家遇到探索或战斗卡死，可在此一键重置为空闲状态。</p>
+            <h3>进行中的战斗</h3>
+            <p>若玩家的战斗卡死，可在此一键重置为空闲状态。</p>
           </div>
           ${activeSessions.length ? '<button type="button" class="btn tonal-danger" data-action="ops-clear-states">清空全部活跃状态</button>' : ''}
         </div>
@@ -536,7 +534,6 @@ function renderPlayers() {
         <select id="players-state">
           <option value=""${q.state === '' ? ' selected' : ''}>全部状态</option>
           <option value="active"${q.state === 'active' ? ' selected' : ''}>仅活跃中</option>
-          <option value="exploring"${q.state === 'exploring' ? ' selected' : ''}>探索中</option>
           <option value="battling"${q.state === 'battling' ? ' selected' : ''}>战斗中</option>
           <option value="idle"${q.state === 'idle' ? ' selected' : ''}>空闲</option>
         </select>
@@ -784,82 +781,46 @@ function renderSkillsConfig() {
 
 function renderWorldConfig() {
   const d = state.data.world || { items: [], total: 0 };
-  const isRegions = state.worldTab === 'regions';
-
-  let tableHtml = '';
-  if (isRegions) {
-    const rows = (d.items || []).map(r => {
-      const lv = r.level_range || [1, 10];
-      const u = r.unlock_requires;
-      const unlockText = !u ? '无条件' : (u.type === 'level' ? `等级 ≥ ${u.value}` : `首通 ${u.id}`);
-      return `
-        <tr>
-          <td><strong>${esc(r.name)}</strong><span class="cell-sub code">${esc(r.id)}</span></td>
-          <td class="nowrap">Lv.${lv[0]} ~ ${lv[1]}</td>
-          <td class="num">⚡ ${r.stamina_cost ?? 10}</td>
-          <td>${esc(r.map_size || 'medium')}</td>
-          <td>${esc(unlockText)}</td>
-          <td>${r.boss ? `<span class="badge warn">${esc(r.boss)}</span>` : '<span class="muted">无</span>'}</td>
-          <td class="num">${(r.wild_monsters || []).length} 种</td>
-          <td>
-            <div class="row-actions">
-              <button type="button" data-action="cfg-edit" data-kind="regions" data-id="${esc(r.id)}">编辑</button>
-              <button type="button" class="danger-text" data-action="cfg-delete" data-kind="regions" data-id="${esc(r.id)}" data-name="${esc(r.name)}">删除</button>
-            </div>
-          </td>
-        </tr>`;
-    }).join('') || '<tr><td colspan="8" class="empty">暂无区域配置</td></tr>';
-    tableHtml = `
-      <table class="table">
-        <thead><tr><th>区域</th><th>等级范围</th><th class="num">体力</th><th>尺寸</th><th>解锁条件</th><th>首领</th><th class="num">野生池</th><th>操作</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>`;
-  } else {
-    const rows = (d.items || []).map(b => {
-      const rw = b.rewards || {};
-      return `
-        <tr>
-          <td><strong>${esc(b.name)}</strong><span class="cell-sub code">${esc(b.id)}</span></td>
-          <td><span class="tag-list">${(b.types || []).map(t => `<span class="badge">${esc(typeLabel(t))}</span>`).join('')}</span></td>
-          <td class="num">Lv.${b.level || 20}</td>
-          <td>${b._region_name ? `<span class="badge">${esc(b._region_name)}</span>` : '<span class="muted">未关联</span>'}</td>
-          <td class="small">EXP ${rw.exp || 0} / 💰 ${rw.coins || 0} / 💎 ${rw.diamonds || 0}</td>
-          <td>
-            <div class="row-actions">
-              <button type="button" data-action="cfg-edit" data-kind="bosses" data-id="${esc(b.id)}">编辑</button>
-              <button type="button" class="danger-text" data-action="cfg-delete" data-kind="bosses" data-id="${esc(b.id)}" data-name="${esc(b.name)}">删除</button>
-            </div>
-          </td>
-        </tr>`;
-    }).join('') || '<tr><td colspan="6" class="empty">暂无首领配置</td></tr>';
-    tableHtml = `
-      <table class="table">
-        <thead><tr><th>首领</th><th>属性</th><th class="num">等级</th><th>所属区域</th><th>通关奖励</th><th>操作</th></tr></thead>
-        <tbody>${rows}</tbody>
-      </table>`;
-  }
+  const rows = (d.items || []).map(b => {
+    const rw = b.rewards || {};
+    return `
+      <tr>
+        <td><strong>${esc(b.name)}</strong><span class="cell-sub code">${esc(b.id)}</span></td>
+        <td><span class="tag-list">${(b.types || []).map(t => `<span class="badge">${esc(typeLabel(t))}</span>`).join('')}</span></td>
+        <td class="num">Lv.${b.level || 20}</td>
+        <td class="nowrap"><span class="badge">第 ${b._floor} 层</span></td>
+        <td class="small">EXP ${rw.exp || 0} / 💰 ${rw.coins || 0} / 💎 ${rw.diamonds || 0}</td>
+        <td>
+          <div class="row-actions">
+            <button type="button" data-action="cfg-edit" data-kind="bosses" data-id="${esc(b.id)}">编辑</button>
+            <button type="button" class="danger-text" data-action="cfg-delete" data-kind="bosses" data-id="${esc(b.id)}" data-name="${esc(b.name)}">删除</button>
+          </div>
+        </td>
+      </tr>`;
+  }).join('') || '<tr><td colspan="6" class="empty">暂无首领配置</td></tr>';
 
   return `
     <div class="page-head">
       <div>
-        <h2>区域与首领</h2>
-        <p>管理探索地图区域、野生精灵分布、解锁条件与区域守关首领。</p>
+        <h2>无尽塔首领</h2>
+        <p>每 10 层一位首领，按等级从低到高自动排列；楼层等级随首领等级平滑上升。</p>
       </div>
       <div class="page-actions">
-        <button type="button" class="btn primary" data-action="cfg-add" data-kind="${state.worldTab}">${icon('plus')}${isRegions ? '新增区域' : '新增首领'}</button>
+        <button type="button" class="btn primary" data-action="cfg-add" data-kind="bosses">${icon('plus')}新增首领</button>
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
       </div>
     </div>
     <div class="panel">
-      <div class="subtabs">
-        <button type="button" class="subtab${isRegions ? ' active' : ''}" data-world-tab="regions">探索区域</button>
-        <button type="button" class="subtab${!isRegions ? ' active' : ''}" data-world-tab="bosses">区域首领 (BOSS)</button>
-      </div>
       <div class="toolbar">
         <input class="grow" type="search" id="world-search" placeholder="搜索名称或描述…" value="${esc(state.worldSearch)}" />
         <button type="button" class="btn tonal" data-action="world-search-btn">搜索</button>
       </div>
-      <div class="table-wrap">${tableHtml}</div>
+      <div class="table-wrap">
+        <table class="table">
+          <thead><tr><th>首领</th><th>属性</th><th class="num">等级</th><th>首次出现</th><th>首通奖励</th><th>操作</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
     </div>`;
 }
 
@@ -1125,7 +1086,7 @@ function renderOps() {
             <button type="button" class="btn tonal" data-action="ops-heal-all">立即治疗</button>
           </div>
           <div class="row">
-            <div><h4>清空全部活跃探索/战斗状态</h4><p>强制解除所有玩家的探索地图与战斗状态，解决异常卡死。</p></div>
+            <div><h4>清空全部战斗状态</h4><p>强制结束所有玩家进行中的战斗，解决异常卡死。</p></div>
             <button type="button" class="btn tonal-danger" data-action="ops-clear-states">强制清理</button>
           </div>
           <div class="row">
@@ -1133,7 +1094,7 @@ function renderOps() {
             <button type="button" class="btn tonal" data-action="ops-reload">热重载</button>
           </div>
           <div class="row">
-            <div><h4>同步出厂默认新增设定</h4><p>将插件自带的默认精灵、技能、区域或道具补齐到运行时目录，不覆盖已有自定义项。</p></div>
+            <div><h4>同步出厂默认新增设定</h4><p>将插件自带的默认精灵、技能、首领或道具补齐到运行时目录，不覆盖已有自定义项。</p></div>
             <button type="button" class="btn tonal" data-action="ops-sync-defaults">同步默认</button>
           </div>
         </div>
@@ -1237,7 +1198,7 @@ async function openEditPlayerDialog(userId) {
     bodyHtml: `
       <div class="form-grid">
         <div class="field"><label>昵称</label><input name="name" value="${esc(p.name)}" required /></div>
-        <div class="field"><label>当前区域</label><input name="current_region" value="${esc(p.current_region || '')}" /></div>
+        <div class="field"><label>爬塔层数（已通过）</label><input type="number" name="tower_floor" value="${p.tower_floor || 0}" min="0" /></div>
         <div class="field"><label>等级</label><input type="number" name="level" value="${p.level}" min="1" max="100" /></div>
         <div class="field"><label>经验</label><input type="number" name="exp" value="${p.exp}" min="0" /></div>
         <div class="field"><label>金币</label><input type="number" name="coins" value="${p.coins}" min="0" /></div>
@@ -1246,13 +1207,13 @@ async function openEditPlayerDialog(userId) {
         <div class="field"><label>体力上限</label><input type="number" name="max_stamina" value="${p.max_stamina}" min="10" /></div>
         <div class="field"><label>胜场</label><input type="number" name="wins" value="${p.wins}" min="0" /></div>
         <div class="field"><label>败场</label><input type="number" name="losses" value="${p.losses}" min="0" /></div>
-        <div class="field full"><label class="check"><input type="checkbox" name="reset_state" value="1" /><span>强制重置探索与战斗状态为空闲</span></label></div>
+        <div class="field full"><label class="check"><input type="checkbox" name="reset_state" value="1" /><span>强制重置战斗状态为空闲</span></label></div>
       </div>`,
     onSubmit: async fd => {
       const r = await post('players/update', {
         user_id: p.user_id,
         name: fd.get('name'),
-        current_region: fd.get('current_region'),
+        tower_floor: Number(fd.get('tower_floor')),
         level: Number(fd.get('level')),
         exp: Number(fd.get('exp')),
         coins: Number(fd.get('coins')),
@@ -1441,6 +1402,8 @@ function openConfigDialog(kind, item = null) {
         <div class="field"><label>速度</label><input type="number" name="stat_speed" value="${s.speed ?? 50}" min="1" /></div>
         <div class="field"><label>进化目标 ID（留空不进化）</label><input name="evolution_to" value="${esc(x.evolution?.to || '')}" /></div>
         <div class="field"><label>进化所需等级</label><input type="number" name="evolution_level" value="${x.evolution?.level ?? 0}" min="0" max="100" /></div>
+        <div class="field"><label>野外出现等级（留空按稀有度自动）</label><input type="number" name="wild_level" value="${x.wild_level ?? ''}" min="1" max="100" /></div>
+        <div class="field"><label>野外出现权重（留空自动，0 不出现）</label><input type="number" name="wild_weight" value="${x.wild_weight ?? ''}" min="0" max="1000" /></div>
         <div class="field full"><label>初始技能（逗号分隔）</label><input name="skills" value="${esc((x.skills || []).join(', '))}" /></div>
         <div class="field full"><label>升级学习技能 JSON（如 {"15":"喷射火焰"}）</label><textarea class="mono" name="learnable_skills" rows="3">${esc(JSON.stringify(x.learnable_skills || {}, null, 2))}</textarea></div>
         <div class="field full"><label>描述</label><textarea name="description" rows="2">${esc(x.description || '')}</textarea></div>
@@ -1463,46 +1426,6 @@ function openConfigDialog(kind, item = null) {
         <div class="field"><label>命中率（1~100）</label><input type="number" name="accuracy" value="${x.accuracy ?? 100}" min="1" max="100" /></div>
         <div class="field"><label>先制优先级（-5~5）</label><input type="number" name="priority" value="${x.priority ?? 0}" min="-5" max="5" /></div>
         <div class="field full"><label>附加效果 JSON 数组</label><textarea class="mono" name="effects" rows="4">${esc(JSON.stringify(x.effects || [], null, 2))}</textarea></div>
-        <div class="field full"><label>描述</label><textarea name="description" rows="2">${esc(x.description || '')}</textarea></div>
-      </div>`;
-  } else if (kind === 'regions') {
-    const lv = x.level_range || [1, 10];
-    const u = x.unlock_requires;
-    const uType = !u ? '' : (u.type || '');
-    const bosses = state.meta?.bosses || [];
-    bodyHtml = `
-      <div class="form-grid">
-        <div class="field"><label>区域 ID</label><input name="id" value="${esc(x.id || '')}" ${isNew ? 'required' : 'readonly'} /></div>
-        <div class="field"><label>区域名称</label><input name="name" value="${esc(x.name || '')}" required /></div>
-        <div class="field"><label>最低等级</label><input type="number" name="level_min" value="${lv[0] ?? 1}" min="1" max="100" /></div>
-        <div class="field"><label>最高等级</label><input type="number" name="level_max" value="${lv[1] ?? 10}" min="1" max="100" /></div>
-        <div class="field"><label>体力消耗</label><input type="number" name="stamina_cost" value="${x.stamina_cost ?? 10}" min="0" /></div>
-        <div class="field">
-          <label>地图尺寸</label>
-          <select name="map_size">
-            ${['small', 'medium', 'large', 'huge'].map(sz => `<option value="${sz}"${(x.map_size || 'medium') === sz ? ' selected' : ''}>${sz}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field">
-          <label>解锁条件</label>
-          <select name="unlock_type">
-            <option value=""${uType === '' ? ' selected' : ''}>无条件解锁</option>
-            <option value="level"${uType === 'level' ? ' selected' : ''}>达到指定等级</option>
-            <option value="boss"${uType === 'boss' ? ' selected' : ''}>首通指定首领</option>
-          </select>
-        </div>
-        <div class="field"><label>解锁等级（按等级解锁时填）</label><input type="number" name="unlock_value" value="${u?.value ?? 5}" min="1" max="100" /></div>
-        <div class="field"><label>解锁所需首领 ID（按首领解锁时填）</label><input name="unlock_boss" value="${esc(u?.id || '')}" /></div>
-        <div class="field">
-          <label>区域首领</label>
-          <select name="boss">
-            <option value="">无首领</option>
-            ${bosses.map(b => `<option value="${esc(b.id)}"${x.boss === b.id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}
-          </select>
-        </div>
-        <div class="field full"><label>区域事件（逗号分隔）</label><input name="events" value="${esc((x.events || []).join(', '))}" /></div>
-        <div class="field full"><label>野生精灵权重 JSON 数组</label><textarea class="mono" name="wild_monsters" rows="5">${esc(JSON.stringify(x.wild_monsters || [], null, 2))}</textarea></div>
-        <div class="field full"><label>天气权重 JSON 数组（留空为始终晴朗）</label><textarea class="mono" name="weather_pool" rows="3">${esc(JSON.stringify(x.weather_pool || [], null, 2))}</textarea></div>
         <div class="field full"><label>描述</label><textarea name="description" rows="2">${esc(x.description || '')}</textarea></div>
       </div>`;
   } else if (kind === 'bosses') {
@@ -1599,7 +1522,7 @@ function openConfigDialog(kind, item = null) {
   openDialog({
     title: `${isNew ? '新增' : '编辑'}${label}`,
     subtitle: isNew ? '保存后立即热生效' : `ID: ${x.id}`,
-    wide: ['monsters', 'regions', 'bosses', 'items'].includes(kind),
+    wide: ['monsters', 'bosses', 'items'].includes(kind),
     bodyHtml,
     submitLabel: isNew ? '创建' : '保存',
     onSubmit: async fd => {
@@ -1637,13 +1560,6 @@ function bindPageEvents() {
     btn.addEventListener('click', () => {
       state.subview.tab = btn.dataset.assetsTab;
       render();
-    });
-  });
-  appEl.querySelectorAll('[data-world-tab]').forEach(btn => {
-    btn.addEventListener('click', async () => {
-      state.worldTab = btn.dataset.worldTab;
-      state.worldSearch = '';
-      await refresh();
     });
   });
   appEl.querySelectorAll('[data-rules-tab]').forEach(btn => {
@@ -1855,7 +1771,7 @@ async function handleAction(action, ds) {
       case 'player-reset-state':
         confirmAction({
           title: '重置玩家状态',
-          message: `确定强制解除「${ds.name}」的探索或战斗状态并恢复为空闲吗？`,
+          message: `确定强制解除「${ds.name}」的战斗状态并恢复为空闲吗？`,
           onConfirm: async () => {
             const r = await post('players/reset-state', { user_id: ds.id });
             notify(r.message);
@@ -1948,7 +1864,7 @@ async function handleAction(action, ds) {
           ds.kind === 'monsters' ? state.data.monsters?.items :
           ds.kind === 'skills' ? state.data.skills?.items :
           ds.kind === 'items' ? state.data.items?.items :
-          (ds.kind === 'regions' || ds.kind === 'bosses') ? state.data.world?.items :
+          ds.kind === 'bosses' ? state.data.world?.items :
           state.data.rules?.items
         ) || [];
         const target = list.find(x => x.id === ds.id);
@@ -1980,7 +1896,7 @@ async function handleAction(action, ds) {
       case 'ops-clear-states':
         confirmAction({
           title: '清空全部活跃状态',
-          message: '将强制结束所有玩家当前的探索地图与活跃战斗状态，确定执行？',
+          message: '将强制结束所有玩家进行中的战斗，确定执行？',
           onConfirm: async () => {
             const r = await post('ops/clear-states');
             notify(r.message);

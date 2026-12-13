@@ -20,7 +20,6 @@ from astrbot.api import logger
 LEGACY_DEFAULT_HASHES: Dict[str, Set[str]] = {
     "items": {"fe4a69a7c3814a06"},
     "bosses": {"dd94fe6ab4d37929"},
-    "regions": {"8b905426bea458e9"},
     "catch_config": {"db7c60a116409202"},
 }
 
@@ -59,7 +58,6 @@ class ConfigManager:
         "weathers": "weathers.json",
         "monsters": "monsters.json",
         "skills": "skills.json",
-        "regions": "regions.json",
         "bosses": "bosses.json",
         "items": "items.json",
         "catch_config": "catch_config.json",
@@ -436,11 +434,6 @@ class ConfigManager:
     def skills(self) -> Dict:
         """获取技能配置"""
         return self.get("skills")
-
-    @property
-    def regions(self) -> Dict:
-        """获取区域配置"""
-        return self.get("regions")
 
     @property
     def bosses(self) -> Dict:

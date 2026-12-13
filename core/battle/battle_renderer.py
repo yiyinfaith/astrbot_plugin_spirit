@@ -69,9 +69,6 @@ class BattleRenderer:
         enemy_prefix = "野生 " if battle.enemy_is_wild else ""
         if battle.battle_type == BattleType.BOSS:
             enemy_prefix = "👹 BOSS "
-        elif battle.battle_type == BattleType.TOWER:
-            left = len(battle.get_enemy_available_monsters())
-            enemy_prefix = f"🗼 {battle.enemy_trainer_name}（对手剩余 {left}/{len(battle.enemy_team)}）\n"
 
         enemy_name = enemy_monster.get("nickname") or enemy_monster.get("name", "???")
         enemy_hp_bar = self._get_hp_bar(enemy_monster)

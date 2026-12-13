@@ -56,8 +56,9 @@ def test_admin_api_full_lifecycle(tmp_path):
 
         await api.call(
             api.player_update,
-            body={"user_id": "10001", "name": "真新镇小智", "level": 12, "wins": 5},
+            body={"user_id": "10001", "name": "真新镇小智", "level": 12, "wins": 5, "tower_floor": 7},
         )
+        assert (await api.call(api.player_detail, query={"user_id": "10001"}))["player"]["tower_floor"] == 7
 
         # 4. 二级资产页：发放精灵、编辑精灵、一键治疗、道具管理、首领记录
         await api.call(
@@ -111,7 +112,7 @@ def test_admin_api_full_lifecycle(tmp_path):
             body={"user_id": "10001", "instance_id": water_inst["instance_id"]},
         )
 
-        # 5. 游戏配置全 CRUD（精灵、技能、区域、首领、道具、性格、属性、天气、捕捉参数）
+        # 5. 游戏配置全 CRUD（精灵、技能、首领、道具、性格、属性、天气、捕捉参数）
         await api.call(
             api.config_save,
             body={
@@ -129,12 +130,17 @@ def test_admin_api_full_lifecycle(tmp_path):
                     "stat_sp_defense": 95,
                     "stat_speed": 100,
                     "skills": "火球术, 撞击",
+                    "wild_level": "",
+                    "wild_weight": "0",
                     "description": "单元测试创建的精灵",
                 },
             },
         )
         mlist = await api.call(api.config_list, query={"kind": "monsters", "search": "测试星灵"})
         assert mlist["total"] == 1
+        assert "wild_level" not in mlist["items"][0] and mlist["items"][0]["wild_weight"] == 0
+        blist = await api.call(api.config_list, query={"kind": "bosses"})
+        assert [b["_floor"] for b in blist["items"]] == list(range(10, 111, 10))
         await api.call(api.config_delete, body={"kind": "monsters", "id": "测试星灵"})
 
         await api.call(

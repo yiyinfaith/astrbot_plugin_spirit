@@ -88,7 +88,7 @@ class MonsterHandlers:
         """玩家拥有的全部精灵，「精灵背包」与「精灵详情」共用"""
         lines = [f"🐾 【我的精灵】({len(monsters)}/{self.pm.MAX_MONSTER_CAPACITY})"]
         if not monsters:
-            lines.append("  暂无精灵，发送「精灵探索 新手森林」去捕捉吧！")
+            lines.append("  暂无精灵，发送「精灵爬塔」去捕捉吧！")
         else:
             for i, m in enumerate(monsters, 1):
                 species = m.get("name", "???")

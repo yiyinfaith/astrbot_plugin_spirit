@@ -100,7 +100,7 @@ class MonsterInstance:
                       config_manager: "ConfigManager" = None,
                       nature_id: str = None,
                       ivs: Dict[str, int] = None,
-                      caught_region: str = "",
+                      caught_at: str = "",
                       trainer_id: str = "",
                       trainer_name: str = "") -> "MonsterInstance":
         """
@@ -145,7 +145,7 @@ class MonsterInstance:
             }),
             skills=template.get("skills", [])[:4],
             ability_id=template.get("ability"),
-            caught_at=caught_region,
+            caught_at=caught_at,
             caught_time=datetime.now().strftime("%Y-%m-%d %H:%M"),
             original_trainer_id=trainer_id,
             original_trainer_name=trainer_name,

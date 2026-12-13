@@ -1,7 +1,7 @@
 {
   "森林守护者": {
     "name": "森林守护者",
-    "description": "守护新手森林的古老精灵",
+    "description": "守护森林的古老精灵",
     "types": ["grass"],
     "level": 15,
     "base_stats": {

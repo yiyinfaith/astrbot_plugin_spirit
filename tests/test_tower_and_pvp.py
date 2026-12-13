@@ -6,7 +6,7 @@ import random
 import pytest
 
 from astrbot_stub import FakeEvent, send_text
-from test_gameplay_rules import game, make, register, text
+from test_gameplay_rules import NO_LOOT, game, make, register, text
 
 
 def flat(out):
@@ -29,114 +29,241 @@ async def join(plugin, uid, name, team):
 
 # ==================== 无尽塔 ====================
 
-def test_tower_floors_are_fixed_and_get_harder(tmp_path):
+async def finish_battle(plugin, send, limit=60):
+    """一直放第 1 个技能直到战斗结束，返回最后的消息"""
+    out = ""
+    for _ in range(limit):
+        out = await send("精灵技能 1")
+        if not plugin.battle_handlers.has_active_battle("u"):
+            return out
+    raise AssertionError(out)
+
+
+def solo(plugin):
+    async def send(message):
+        return text(await send_text(plugin, FakeEvent("u"), message))
+
+    return send
+
+
+def current(plugin):
+    return next(iter(plugin.battle_handlers._active_battles.values()))
+
+
+def test_floor_levels_bosses_and_endless_growth(tmp_path):
     with game(tmp_path) as plugin:
         from astrbot_plugin_spirit.core import tower
 
         config = plugin.game_config
-        for floor in (1, 10, 24, 37, 60):
-            a, b = tower.build_floor(config, floor), tower.build_floor(config, floor)
-            assert [(e["name"], e["stats"], e["skills"]) for e in a["enemies"]] == [
-                (e["name"], e["stats"], e["skills"]) for e in b["enemies"]
-            ]
-            assert a["weather"] == b["weather"]
-            assert all(1 <= len(e["skills"]) <= 4 for e in a["enemies"])
-        assert [len(tower.build_floor(config, f)["enemies"]) for f in (1, 10, 11, 30, 31)] == [1, 1, 2, 1, 3]
-        assert tower.build_floor(config, 10)["enemies"][0]["name"].startswith("守层者·")
-        # 满级之后仍逐层变强
-        assert tower.build_floor(config, 200)["level"] == 100
-        strength = [
-            sum(tower.build_floor(config, f)["enemies"][0]["stats"].values())
-            / sum(config.get_item("monsters", tower.build_floor(config, f)["enemies"][0]["template_id"])["base_stats"].values())
-            for f in (41, 61, 101)
-        ]
-        assert strength[0] < strength[1] < strength[2]
-        for floor in range(1, 121):
-            for item_id, _ in tower.floor_reward(config, floor)["items"]:
-                assert config.get_item("items", item_id)
+        order = tower.boss_order(config)
+        assert len(order) == 11 and order[0][0] == "森林守护者" and order[-1][0] == "混沌之主"
+        last = len(order) * tower.BOSS_EVERY
+        levels = [tower.floor_info(config, f)["level"] for f in range(1, last + 40)]
+        assert levels[0] == 3 and levels == sorted(levels) and levels[-1] == 100
+        for i, (boss_id, boss) in enumerate(order, 1):
+            info = tower.floor_info(config, i * 10)
+            assert info["boss_id"] == boss_id and info["level"] == boss["level"] and info["power"] == 1
+            assert tower.boss_floor(config, boss_id) == i * 10
+            assert not tower.floor_info(config, i * 10 - 1)["boss"]
+        # 轮换之后首领从头出现，满级后仍逐层变强
+        assert tower.floor_info(config, last + 10)["boss_id"] == "森林守护者"
+        assert tower.floor_info(config, last + 10)["power"] > 1.5
+        powers = [tower.floor_info(config, f)["power"] for f in (last + 11, last + 101, last + 1001)]
+        assert 1 < powers[0] < powers[1] < powers[2]
+        for floor in range(1, 400):
+            assert all(config.get_item("items", i) for i, _ in tower.first_clear_reward(config, floor)["items"])
+        assert all(config.get_item("items", i) for i, _ in tower.RARE_LOOT)
+        assert all(config.get_item("items", i) for i in tower.COMMON_LOOT)
 
 
-def test_tower_run(tmp_path):
-    with game(tmp_path, {"debug": {"auto_win": True}}) as plugin:
+def test_wild_pool_rules(tmp_path):
+    with game(tmp_path) as plugin:
+        from astrbot_plugin_spirit.core import tower
+
+        config = plugin.game_config
+        # 每种精灵都能在塔里遇到，新手阶段只有低星
+        reachable = set()
+        for floor in range(1, 131):
+            info = tower.floor_info(config, floor)
+            if not info["boss"]:
+                reachable |= set(tower.wild_pool(config, info["level"]))
+        assert reachable == set(config.monsters)
+        assert all(config.monsters[m]["rarity"] <= 3 for m in tower.wild_pool(config, 8))
+        # 进化形态从进化等级开始出现，幼年形态过一段时间后消失
+        assert tower.wild_range(config, "炎魔龙") == (30, 100)
+        assert tower.wild_range(config, "烈焰龙") == (12, 45)
+        # 稀有加成只作用于四星以上；后台可以指定等级与权重
+        base, lucky = tower.wild_pool(config, 40), tower.wild_pool(config, 40, 2)
+        assert lucky["光明鸟"] == 2 * base["光明鸟"] and lucky["星光蝶"] == base["星光蝶"]
+        config.monsters["光明鸟"]["wild_level"] = 3
+        config.monsters["星光蝶"]["wild_weight"] = 0
+        assert "光明鸟" in tower.wild_pool(config, 5) and "星光蝶" not in tower.wild_pool(config, 40)
+
+
+def test_tower_climb_replay_and_limits(tmp_path):
+    with game(tmp_path, NO_LOOT) as plugin:
         async def scenario():
-            m = await register(plugin, level=30)
-            pm = plugin.player_manager
-            # 塔外已倒下也能满血进塔，且塔内不改动塔外血量
-            data = (await pm.get_team("u"))[0]
-            data["current_hp"] = 0
-            await pm.update_monster_from_dict(m.instance_id, data)
-
-            async def send(message):
-                return text(await send_text(plugin, FakeEvent("u"), message))
-
-            out = await send("精灵爬塔")
-            assert "已通过 0 层" in out and "第 1 层" in out and "补给" not in out
-            assert "用法" in await send("精灵爬塔 随便")
+            await register(plugin, level=30)
+            pm, send = plugin.player_manager, solo(plugin)
             before = await pm.get_player("u")
-            out = await send("精灵爬塔 挑战")
-            assert "挑战开始" in out and "第 1 层" in out and "精灵捕捉" not in out
-            assert "未结束的战斗" in await send("精灵爬塔 挑战")
-            await pm.add_item("u", "治疗药水", 1)
-            assert "不能使用道具" in await send("精灵道具 治疗药水")
-            assert "无法捕捉" in await send("精灵捕捉 精灵球")
+            for bad in ("精灵爬塔 2", "精灵爬塔 0", "精灵爬塔 随便", "精灵爬塔 ²"):
+                assert "第 1~1 层" in await send(bad)
+            out = await send("精灵爬塔")
+            assert "无尽塔 · 第 1 层" in out and "Lv.3" in out and "精灵捕捉" in out
+            assert "你正在战斗中" in await send("精灵爬塔")
             assert "战斗中不能" in await send("精灵治疗")
-
+            foe = current(plugin).enemy_monster["level"]
             out = await send("精灵技能 1")
-            assert "通过第 1 层" in out
+            # 首通奖励 60，战斗金币为野外的 4 倍
+            assert "首次通过第 1 层" in out and "挑战第 2 层" in out
             after = await pm.get_player("u")
-            assert after["tower_floor"] == 1 and after["coins"] == before["coins"] + 115
-            assert after["stamina"] == before["stamina"] - 10
-            team = await pm.get_team("u")
-            assert team[0]["current_hp"] == 0 and (team[0]["exp"] > 0 or team[0]["level"] > 30)
+            assert after["tower_floor"] == 1 and after["stamina"] == before["stamina"] - 10
+            assert after["coins"] - before["coins"] == 60 + 4 * (20 + 4 * foe)
+            assert after["wins"] == 1
 
-            # 每日补给只领一次
-            assert "今日补给" in await send("精灵爬塔")
-            assert "今日补给" not in await send("精灵爬塔")
+            # 重打已通过的层：有战斗奖励，没有首通奖励，进度不变
+            assert "第 1 层（重打）" in await send("精灵爬塔 第1层")
+            out = await send("精灵技能 1")
+            assert "战斗胜利" in out and "首次通过" not in out
+            assert (await pm.get_player("u"))["tower_floor"] == 1
 
-            # 守层者：一次多只由对手自动补位，奖励含钻石与道具
-            await pm.update_player("u", {"tower_floor": 9, "stamina": 100})
-            assert "守层者" in await send("精灵爬塔 挑战")
-            assert "钻石" in await send("精灵技能 1")
-            assert (await pm.get_inventory("u"))["魔力结晶"] == 5
-            assert "对手剩余 2/2" in await send("精灵爬塔 挑战")
-            assert "对手派出了" in await send("精灵技能 1")
-            assert "通过第 11 层" in await send("精灵技能 1")
+            # 首领层：双倍体力、不能捕捉，通过前会提示
+            await pm.update_player("u", {"tower_floor": 8, "stamina": 100, "diamonds": 0})
+            await send("精灵爬塔")
+            assert "挑战第 10 层（👹 森林守护者 Lv.15）" in await send("精灵技能 1")
+            stamina = (await pm.get_player("u"))["stamina"]
+            out = await send("精灵爬塔")
+            assert "BOSS 森林守护者 Lv.15" in out and "精灵捕捉" not in out
+            assert "无法捕捉" in await send("精灵捕捉 精灵球")
+            assert (await pm.get_player("u"))["stamina"] == stamina - 20
+            assert "首次击败" in await send("精灵技能 1")
+            assert (await pm.get_player("u"))["tower_floor"] == 10
 
-            # 放弃不掉层；进度已变动时不重复发奖
-            await send("精灵爬塔 挑战")
-            assert "已退出" in await send("精灵退出")
-            assert (await pm.get_player("u"))["tower_floor"] == 11
-            assert not await plugin.db.async_clear_tower_floor("u", 11)
+            # 放弃不掉层，体力不足不能挑战
+            await send("精灵爬塔")
+            assert "第 11 层挑战结束" in await send("精灵退出")
+            assert (await pm.get_player("u"))["tower_floor"] == 10
             assert await plugin.db.async_get_game_state("u") == ("", {})
+            await pm.update_player("u", {"stamina": 9})
+            assert "体力不足" in await send("精灵爬塔")
+            assert not plugin.battle_handlers.has_active_battle("u")
 
             out = await send("精灵排行 爬塔")
-            assert "无尽塔排行榜" in out and "11 层" in out
-            assert "无尽塔: 11 层" in await send("精灵状态")
-
-            # 体力不足、探索中不能挑战
-            await pm.update_player("u", {"stamina": 3})
-            assert "体力不足" in await send("精灵爬塔 挑战")
+            assert "无尽塔排行榜" in out and "10 层" in out
+            assert "无尽塔: 10 层" in await send("精灵状态")
 
         asyncio.run(scenario())
 
 
-def test_tower_defeat_keeps_outside_state(tmp_path):
+def test_tower_catch_counts_as_clear_and_drops_bonus_stats(tmp_path, monkeypatch):
+    with game(tmp_path, NO_LOOT) as plugin:
+        async def scenario():
+            await register(plugin, level=100)
+            pm, send = plugin.player_manager, solo(plugin)
+            await pm.update_player("u", {"tower_floor": 304})
+            await pm.add_item("u", "大师球", 1)
+            await send("精灵爬塔")
+            foe = current(plugin).enemy_monster
+            boosted = dict(foe["stats"])
+            monkeypatch.setattr(random, "random", lambda: 0.0)
+            out = await send("精灵捕捉 大师球")
+            assert "捕捉成功" in out and "首次通过第 305 层" in out
+            caught = next(m for m in await pm.get_monsters("u") if not m["_is_in_team"])
+            # 高层对手的额外属性不会带走
+            assert caught["template_id"] == foe["template_id"] and caught["level"] == 100
+            assert all(caught["stats"][k] < boosted[k] for k in boosted)
+            assert caught["current_hp"] <= caught["max_hp"] < boosted["hp"]
+
+        asyncio.run(scenario())
+
+
+def test_tower_defeat_keeps_progress_and_hints_weakness(tmp_path):
     with game(tmp_path) as plugin:
         async def scenario():
             await register(plugin, level=5)
-            pm = plugin.player_manager
-            await pm.update_player("u", {"tower_floor": 50})
-            hp = (await pm.get_team("u"))[0]["current_hp"]
-            await send_text(plugin, FakeEvent("u"), "精灵爬塔 挑战")
-            out = ""
-            for _ in range(20):
-                out = text(await send_text(plugin, FakeEvent("u"), "精灵技能 1"))
-                if "失败" in out:
-                    break
-            assert "最高层仍是第 50 层" in out
+            pm, send = plugin.player_manager, solo(plugin)
+            await pm.update_player("u", {"tower_floor": 49})
+            await send("精灵爬塔")
+            out = await finish_battle(plugin, send)
+            assert "第 50 层挑战失败" in out and "对手害怕" in out and "草" in out
             player = await pm.get_player("u")
-            assert player["tower_floor"] == 50 and player["losses"] == 0
-            assert (await pm.get_team("u"))[0]["current_hp"] == hp
+            assert player["tower_floor"] == 49 and player["losses"] == 1
+            assert "没有可战斗的精灵" in await send("精灵爬塔")
+
+        asyncio.run(scenario())
+
+
+def test_tower_events_blessing_and_radar(tmp_path, monkeypatch):
+    with game(tmp_path, {"debug": {"auto_win": True}}) as plugin:
+        from astrbot_plugin_spirit.core import tower
+
+        async def scenario():
+            m = await register(plugin, level=30)
+            pm, send = plugin.player_manager, solo(plugin)
+            kind = ""
+            monkeypatch.setattr(tower, "roll_event", lambda *a: kind)
+
+            async def climb():
+                await pm.update_player("u", {"stamina": 100})
+                start = await send("精灵爬塔")
+                return start, await send("精灵技能 1")
+
+            async def set_hp(hp):
+                data = (await pm.get_team("u"))[0]
+                data["current_hp"] = hp
+                await pm.update_monster_from_dict(m.instance_id, data)
+
+            await set_hp(10)
+            kind = "heal"
+            _, out = await climb()
+            team = (await pm.get_team("u"))[0]
+            assert "治愈泉水" in out and team["current_hp"] >= 10 + int(m.max_hp * 0.3)
+            kind = "trap"
+            await set_hp(1)
+            assert "陷阱" in (await climb())[1]
+            assert (await pm.get_team("u"))[0]["current_hp"] >= 1
+
+            # 力量祝福只在下一次爬塔生效一次，不叠加
+            kind = "blessing"
+            assert "获得力量祝福" in (await climb())[1]
+            assert "力量祝福" in await send("精灵状态")
+            kind = ""
+            assert "力量祝福生效" in (await climb())[0]
+            assert "力量祝福生效" not in (await climb())[0]
+
+            # 宝箱入账；雷达保证稀有宝箱，用完为止
+            kind = "chest"
+            assert "发现宝箱" in (await climb())[1]
+            kind = ""
+            await pm.add_item("u", "探索雷达", 1)
+            await send("精灵使用 探索雷达")
+            diamonds = (await pm.get_player("u"))["diamonds"]
+            found = ["稀有宝箱" in (await climb())[1] for _ in range(4)]
+            assert found == [True, True, True, False] or (await pm.get_player("u"))["tower_floor"] >= 10
+            assert found[:3] == [True] * 3 and (await pm.get_player("u"))["diamonds"] >= diamonds + 15
+
+        asyncio.run(scenario())
+
+
+def test_event_rates_and_trainer_level_rewards(tmp_path):
+    with game(tmp_path) as plugin:
+        from astrbot_plugin_spirit.core import tower
+
+        random.seed(1)
+        rolls = [tower.roll_event(40, 10, 20) for _ in range(20000)]
+        share = {k: rolls.count(k) / len(rolls) for k in set(rolls)}
+        assert share["chest"] == pytest.approx(0.4, abs=0.02) and share["rare_chest"] == pytest.approx(0.1, abs=0.01)
+        assert share["heal"] + share["blessing"] + share["trap"] == pytest.approx(0.2, abs=0.02)
+        assert all(tower.roll_event(0, 0, 0) == "" for _ in range(200))
+
+        async def scenario():
+            await register(plugin)
+            pm = plugin.player_manager
+            await pm.update_player("u", {"stamina": 10})
+            result = await pm.add_exp("u", 1000 + 2000 + 5)
+            assert result["new_level"] == 3 and "💎10" in result["text"]
+            player = await pm.get_player("u")
+            assert player["diamonds"] == 10 and player["stamina"] == 50 and player["exp"] == 5
 
         asyncio.run(scenario())
 
@@ -213,7 +340,7 @@ def test_pvp_turns_and_settlement(tmp_path, monkeypatch):
             assert "切磋中不能使用道具" in await send("a", "精灵道具")
             assert "切磋中不能捕捉" in await send("a", "精灵捕捉")
             assert "正在和玩家切磋" in await send("a", "精灵战斗")
-            assert "未结束的战斗" in await send("a", "精灵爬塔 挑战")
+            assert "正在和玩家切磋" in await send("a", "精灵爬塔")
             assert "战斗中不能" in await send("a", "精灵治疗")
 
             turn, _ = plugin.battle_system.next_pvp_actor(battle)
@@ -266,7 +393,7 @@ def test_pvp_turns_and_settlement(tmp_path, monkeypatch):
         asyncio.run(scenario())
 
 
-def test_pvp_timeout_stale_and_exploration(tmp_path):
+def test_pvp_timeout_and_stale(tmp_path):
     with game(tmp_path) as plugin:
         async def scenario():
             send = sender(plugin)
@@ -290,15 +417,6 @@ def test_pvp_timeout_stale_and_exploration(tmp_path):
             await send("b", "精灵切磋 接受")
             assert plugin.battle_handlers.clear_player_battles("a") == 1
             assert not plugin.battle_handlers.has_active_battle("b")
-
-            # 探索途中可以切磋，期间不能移动，「精灵退出」先认输而不离开地图
-            await send("a", "精灵探索 新手森林")
-            await send("a", "精灵切磋", mentions=("b",))
-            await send("b", "精灵切磋 接受")
-            event = FakeEvent("a", message_str="A2", group_id="g1", is_wake=True)
-            assert "正在和玩家切磋" in flat([r async for r in plugin.cmd_move_coord(event)])
-            assert "认输" in await send("a", "精灵退出")
-            assert plugin.world_manager.get_active_map("a")
 
         asyncio.run(scenario())
 

@@ -219,23 +219,25 @@ def test_every_evolution_and_reference_in_default_data_is_valid(tmp_path):
             assert all(d["item_id"] in cfg.items for d in boss["rewards"]["drops"])
 
 
+NO_LOOT = {
+    "debug": {"auto_win": True},
+    "tower_settings": {"treasure_rate": 0, "rare_treasure_rate": 0, "event_rate": 0},
+}
+
+
 def test_boss_first_clear_rewards_and_drops(tmp_path):
-    with game(tmp_path, {"debug": {"auto_win": True}}) as plugin:
+    with game(tmp_path, NO_LOOT) as plugin:
         async def scenario():
             await register(plugin)
             boss = plugin.game_config.bosses["森林守护者"]
             coins = []
             for _ in range(2):
                 before = await plugin.player_manager.get_player("u")
-                await run_cmd(plugin.cmd_explore(FakeEvent("u"), "新手森林"))
-                await plugin.db.async_set_game_state("u", "battling", {
-                    "is_boss": True, "boss_id": "森林守护者", "from_explore": True, "region_id": "新手森林",
-                })
-                await run_cmd(plugin.battle_handlers.start_battle_from_state(FakeEvent("u"), "u"))
+                await plugin.player_manager.update_player("u", {"stamina": 100, "tower_floor": 10})
+                await run_cmd(plugin.cmd_tower(FakeEvent("u"), "10"))
                 await run_cmd(plugin.cmd_battle_skill(FakeEvent("u"), 1))
                 after = await plugin.player_manager.get_player("u")
                 coins.append(after["coins"] - before["coins"])
-                plugin.world_manager.clear_active_map("u")
             assert coins[0] - coins[1] == boss["rewards"]["coins"]
             assert after["diamonds"] == boss["rewards"]["diamonds"]
             # 掉落每天只结算一次，首次战胜首领另得精英挑战礼包
@@ -311,7 +313,7 @@ def test_gifts_card_exchange_and_radar(tmp_path):
         async def scenario():
             await register(plugin)
             pm = plugin.player_manager
-            for item, n in (("豪华补给箱", 1), ("钻石月卡", 2), ("神秘碎片", 19), ("探索雷达", 1), ("传送石", 1)):
+            for item, n in (("豪华补给箱", 1), ("钻石月卡", 2), ("神秘碎片", 19), ("探索雷达", 2), ("传送石", 2)):
                 await pm.add_item("u", item, n)
 
             async def use(name):
@@ -336,20 +338,21 @@ def test_gifts_card_exchange_and_radar(tmp_path):
             assert "兑换需要 10 个" in await use("神秘碎片")
             assert (await pm.get_inventory("u"))["神秘碎片"] == 9
 
-            assert "只能在探索地图时使用" in await use("探索雷达")
-            await run_cmd(plugin.cmd_explore(FakeEvent("u"), "新手森林"))
-            await use("探索雷达")
-            assert all(c.is_visible or c.is_explored for c in pm_map(plugin).cells.values())
-            exp_map = pm_map(plugin)
-            exp_map.player_x = exp_map.player_y = 0
-            assert "传送到了首领身旁" in await use("传送石")
-            boss = next(c for c in exp_map.cells.values() if c.boss_id)
-            assert abs(boss.x - exp_map.player_x) + abs(boss.y - exp_map.player_y) == 1
-            inv = await pm.get_inventory("u")
-            assert "探索雷达" not in inv and "传送石" not in inv
+            assert "接下来 3 次" in await use("探索雷达")
+            assert "接下来 6 次" in await use("探索雷达")
+            assert "剩余 6 次" in await pm.get_buffs_text("u")
 
-        def pm_map(p):
-            return p.world_manager.get_active_map("u")
+            # 传送石跳过普通层，首领层与战斗中不消耗
+            coins = (await pm.get_player("u"))["coins"]
+            assert "直接通过第 1 层" in await use("传送石")
+            assert (await pm.get_player("u"))["tower_floor"] == 1
+            assert (await pm.get_player("u"))["coins"] == coins
+            await pm.update_player("u", {"tower_floor": 9})
+            assert "首领把守" in await use("传送石")
+            await run_cmd(plugin.cmd_battle(FakeEvent("u")))
+            assert "战斗中不能" in await use("传送石")
+            inv = await pm.get_inventory("u")
+            assert "探索雷达" not in inv and inv["传送石"] == 1
 
         asyncio.run(scenario())
 
@@ -399,73 +402,15 @@ def test_stronger_buff_is_not_overwritten(tmp_path):
         asyncio.run(scenario())
 
 
-# ==================== 探索 ====================
-
-def test_explore_events_and_all_fainted_guard(tmp_path):
-    from_world = __import__("astrbot_plugin_spirit.core.world", fromlist=["x"])
-    with game(tmp_path) as plugin:
-        async def scenario():
-            m = await register(plugin)
-            pm = plugin.player_manager
-            await run_cmd(plugin.cmd_explore(FakeEvent("u"), "新手森林"))
-            exp_map = plugin.world_manager.get_active_map("u")
-            exp_map.player_x = exp_map.player_y = 0
-
-            def place(event_type, data):
-                cell = exp_map.get_cell(1, 0)
-                cell.cell_type, cell.event_type, cell.event_data = from_world.CellType.EVENT, event_type, data
-                exp_map.player_x = exp_map.player_y = 0
-
-            async def step():
-                return text(await run_cmd(plugin.cmd_move_coord(FakeEvent("u", "B1", is_wake=True))))
-
-            data = (await pm.get_team("u"))[0]
-            data["current_hp"] = 1
-            await pm.update_monster_from_dict(m.instance_id, data)
-            place(from_world.EventType.HEAL, {"heal_percent": 30})
-            await step()
-            assert (await pm.get_team("u"))[0]["current_hp"] == 1 + int(m.max_hp * 0.3)
-
-            place(from_world.EventType.BUFF, {"percent": 20, "turns": 5})
-            await step()
-            await plugin.db.async_set_game_state("u", "battling", {
-                "monster_data": make(plugin, "水灵精", 5).to_dict(), "from_explore": True,
-            })
-            out = await run_cmd(plugin.battle_handlers.start_battle_from_state(FakeEvent("u"), "u"))
-            assert "力量祝福生效" in text(out) and not exp_map.next_battle_buff
-            await run_cmd(plugin.cmd_exit(FakeEvent("u")))
-
-            data["current_hp"] = 0
-            await pm.update_monster_from_dict(m.instance_id, data)
-            place(from_world.EventType.STORY, {})
-            assert "没有可战斗的精灵" in await step()
-            assert (exp_map.player_x, exp_map.player_y) == (0, 0)
-
-        asyncio.run(scenario())
-
-
-def test_switching_region_settles_old_map(tmp_path):
-    with game(tmp_path) as plugin:
-        async def scenario():
-            await register(plugin)
-            await run_cmd(plugin.cmd_explore(FakeEvent("u"), "新手森林"))
-            before = (await plugin.player_manager.get_player("u"))["coins"]
-            out = text(await run_cmd(plugin.cmd_explore(FakeEvent("u"), "新手森林")))
-            assert "探索完成" in out
-            assert (await plugin.player_manager.get_player("u"))["coins"] >= before + 40
-
-        asyncio.run(scenario())
-
-
 # ==================== 精灵详情 ====================
 
 @pytest.mark.parametrize("query, expected", [
-    ("烈焰龙", ["📖 烈焰龙", "【图鉴资料】", "Lv.30 → 炎魔龙", "烈焰火山", "弱点 水×2"]),
+    ("烈焰龙", ["📖 烈焰龙", "【图鉴资料】", "Lv.30 → 炎魔龙", "无尽塔第 8~59 层", "弱点 水×2"]),
     ("炎魔龙", ["由 烈焰龙 进化而来"]),
     ("全满药水", ["道具 · 全满药水", "售价：💰500", "当前持有：2 个", "精灵道具 全满药水"]),
     ("暗影球", ["道具 · 暗影球", "技能 · 暗影球"]),
     ("剑舞", ["自身攻击提升 40%，持续 3 回合", "可习得精灵"]),
-    ("混沌之主", ["首领 · 混沌之主 Lv.80", "混沌裂隙", "💎200", "混沌宝珠×1(10%)"]),
+    ("混沌之主", ["首领 · 混沌之主 Lv.80", "把守：无尽塔第 110 层", "💎200", "混沌宝珠×1(10%)"]),
     ("药水", ["找到", "全满药水（道具）"]),
     ("超级球", ["没有找到"]),
     ("炎魔", ["找到 2 个", "炎魔龙（精灵）", "地狱炎魔（首领）"]),
@@ -518,7 +463,7 @@ def test_detail_is_identical_for_index_name_and_nickname(tmp_path):
             assert await detail("1") == await detail("烈焰龙")
             assert await detail("2") == await detail("水灵精") == await detail("小水")
             out = await detail("水灵精")
-            for part in ("【我的精灵】「小水」序号 2 | Lv.12", "个体值", "技能：", "【图鉴资料】", "出没区域", "种族值"):
+            for part in ("【我的精灵】「小水」序号 2 | Lv.12", "个体值", "技能：", "【图鉴资料】", "野外出没：Lv.1~50，无尽塔第 1~", "种族值"):
                 assert part in out
 
             # 同种多只：默认取出战中的，并提示其余序号
@@ -546,7 +491,6 @@ def test_long_output_is_forwarded_but_battle_panel_is_not(tmp_path):
             assert forwarded(await run_cmd(plugin.cmd_detail(qq(), "1")))
             assert forwarded(await run_cmd(plugin.cmd_detail(qq(), "混沌之主")))
             assert forwarded(await run_cmd(plugin.cmd_shop(qq())))
-            assert forwarded(await run_cmd(plugin.cmd_regions(qq())))
             assert not forwarded(await run_cmd(plugin.cmd_detail(qq(), "精灵球")))
             out = await run_cmd(plugin.cmd_battle(qq()))
             assert "战斗开始" in text(out) and not forwarded(out)
@@ -768,34 +712,42 @@ def test_weather_effects(tmp_path, monkeypatch):
         assert "不会陷入睡眠" in text(cast(plugin, battle, "催眠粉", is_player=False)["messages"])
         assert not battle.player_monster["status"]
 
-        seen = {plugin.world_manager.roll_weather("深海秘境") for _ in range(3)}
-        assert seen <= {"clear", "rain"}
-        for region in plugin.game_config.regions.values():
-            assert all(w["weather_id"] in plugin.game_config.weathers for w in region["weather_pool"])
 
 
 def test_quick_battle_pool_trainer_exp_heal_cost_and_gifts(tmp_path):
-    with game(tmp_path, {"debug": {"auto_win": True}}) as plugin:
+    with game(tmp_path, {"debug": {"auto_win": True}, "game_settings": {"free_heals": 1}}) as plugin:
+        from astrbot_plugin_spirit.core import tower
+
         async def scenario():
             await register(plugin, level=10)
-            pm, forest = plugin.player_manager, plugin.game_config.regions["新手森林"]
-            names = {w["monster_id"] for w in forest["wild_monsters"]}
+            pm = plugin.player_manager
             for _ in range(12):
                 await pm.restore_stamina("u", 100)
                 await run_cmd(plugin.cmd_battle(FakeEvent("u")))
                 foe = plugin.battle_handlers.get_active_battle("test:group:1001", "u").enemy_monster
                 level = (await pm.get_team("u"))[0]["level"]
-                assert foe["template_id"] in names and foe["level"] <= level
+                low, high = tower.wild_range(plugin.game_config, foe["template_id"])
+                assert low <= foe["level"] <= high and foe["level"] <= level
                 before = await pm.get_player("u")
                 out = text(await run_cmd(plugin.cmd_battle_skill(FakeEvent("u"), 1)))
                 after = await pm.get_player("u")
                 gained = after["exp"] + sum(i * 1000 for i in range(before["level"], after["level"])) - before["exp"]
                 assert gained == foe["level"] * 20 and f"{gained} 训练师经验" in out
 
-            data = (await pm.get_team("u"))[0]
-            data["current_hp"] = 1
-            await pm.update_monster_from_dict(data["instance_id"], data)
-            assert f"消耗 {100 + 5 * data['level']} 金币" in text(await run_cmd(plugin.cmd_heal(FakeEvent("u"))))
+            # 每天先用免费次数，之后收费；没钱时给出提示
+            async def hurt_and_heal():
+                data = (await pm.get_team("u"))[0]
+                data["current_hp"] = 1
+                await pm.update_monster_from_dict(data["instance_id"], data)
+                return text(await run_cmd(plugin.cmd_heal(FakeEvent("u"))))
+
+            assert "本次免费，今天还有 0 次" in await hurt_and_heal()
+            cost = 100 + 5 * (await pm.get_team("u"))[0]["level"]
+            before = (await pm.get_player("u"))["coins"]
+            assert f"消耗 {cost} 金币" in await hurt_and_heal()
+            assert (await pm.get_player("u"))["coins"] == before - cost
+            await pm.update_player("u", {"coins": 0})
+            assert "金币不足" in await hurt_and_heal()
 
             await run_cmd(plugin.cmd_sign(FakeEvent("u")))
             assert await pm.has_item("u", "每日签到宝箱")

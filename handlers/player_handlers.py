@@ -120,7 +120,7 @@ class PlayerHandlers:
                 config_manager=self.config,
                 trainer_id=user_id,
                 trainer_name=user_name,
-                caught_region="starter"
+                caught_at="starter"
             )
 
             # 添加到背包并设为队伍
@@ -138,7 +138,7 @@ class PlayerHandlers:
                 "━━━━━━━━━━━━\n"
                 f"{gift_line}"
                 "发送「精灵背包」查看你的精灵\n"
-                "发送「精灵探索 新手森林」开始冒险\n"
+                "发送「精灵爬塔」开始冒险\n"
                 "发送「精灵帮助」查看更多指令"
             ))
             controller.stop()
@@ -181,27 +181,24 @@ class PlayerHandlers:
         team = await self.pm.get_team(user_id)
         heal_cost = self.plugin.heal_cost + self.plugin.heal_cost_per_level * sum(m.get("level", 1) for m in team)
 
-        if player["coins"] < heal_cost:
-            yield event.plain_result(
-                f"❌ 金币不足！\n"
-                f"治疗需要 {heal_cost} 金币\n"
-                f"当前金币: {player['coins']}"
-            )
-            return
-
         monsters = await self.pm.get_monsters(user_id)
         if all(m["current_hp"] >= m["max_hp"] and not m.get("status") for m in monsters):
             yield event.plain_result("💚 你的精灵都很健康，不需要治疗~")
             return
 
-        if not await self.pm.spend_coins(user_id, heal_cost):
-            yield event.plain_result(f"❌ 金币不足！治疗需要 {heal_cost} 金币")
+        # 每天前几次免费，避免新手没钱治疗时无法继续
+        free_left = await self.pm.use_daily_quota(user_id, "free_heal", self.plugin.free_heals)
+        if free_left < 0 and not await self.pm.spend_coins(user_id, heal_cost):
+            yield event.plain_result(
+                f"❌ 金币不足！治疗需要 {heal_cost} 金币，当前 {player['coins']}\n"
+                f"💡 每天前 {self.plugin.free_heals} 次治疗免费，也可以使用药水恢复"
+            )
             return
         healed = await self.pm.heal_all_monsters(user_id)
         yield event.plain_result(
             f"💚 治疗完成！\n"
             f"已恢复 {healed} 只精灵的HP和状态\n"
-            f"消耗 {heal_cost} 金币"
+            + (f"消耗 {heal_cost} 金币" if free_left < 0 else f"本次免费，今天还有 {free_left} 次免费治疗")
         )
 
     async def cmd_rank(self, event: AstrMessageEvent, rank_type: str = "胜场"):
@@ -236,9 +233,8 @@ class PlayerHandlers:
         返回指令帮助图片，渲染失败时降级为纯文本
         指令: 精灵帮助
         """
-        prefix = self.plugin.get_command_prefix(event)
         try:
-            png_bytes = await asyncio.to_thread(get_help_image_bytes, prefix)
+            png_bytes = await asyncio.to_thread(get_help_image_bytes)
             yield event.chain_result([Image.fromBytes(png_bytes)])
             return
         except Exception as e:
@@ -251,7 +247,7 @@ class PlayerHandlers:
             "精灵注册 - 成为训练师并选择初始伙伴\n"
             "精灵状态 - 查看个人信息、体力与战绩\n"
             "精灵签到 - 每日签到领取金币、经验与体力\n"
-            "精灵治疗 - 恢复所有精灵血量与状态\n"
+            "精灵治疗 - 恢复所有精灵血量与状态，每天前几次免费\n"
             "精灵排行 [胜场|等级|金币|钻石|精灵|爬塔|切磋] - 查看全服排行榜\n"
             "精灵帮助 - 显示本帮助（别名：精灵菜单）\n\n"
             "📌 精灵与背包\n"
@@ -264,16 +260,11 @@ class PlayerHandlers:
             "精灵改名 <序号> <新名> - 给精灵起昵称\n"
             "精灵放生 <序号> - 放生精灵（不可逆）\n"
             "精灵学习 <序号> [技能] [替换位置] - 学习或替换技能\n\n"
-            "📌 冒险与探索\n"
-            "精灵区域 - 查看可探索区域与解锁条件\n"
-            "精灵探索 [区域名] - 进入迷雾地图探索\n"
-            f"{prefix}A1~H8 - 探索中移动到指定坐标\n"
-            "精灵地图 - 查看当前探索地图\n"
-            "精灵战斗 - 发起快速野外战斗\n"
-            "精灵退出 - 退出当前战斗，或结算离开探索地图\n\n"
-            "📌 挑战玩法\n"
-            "精灵爬塔 - 查看无尽塔下一层并领取每日补给\n"
-            "精灵爬塔 挑战 - 挑战下一层\n"
+            "📌 冒险与挑战\n"
+            "精灵爬塔 - 挑战无尽塔下一层\n"
+            "精灵爬塔 <层数> - 重打已通过的层\n"
+            "精灵战斗 - 与等级相近的野生精灵战斗\n"
+            "精灵退出 - 退出当前战斗\n"
             "精灵切磋 <@玩家> - 邀请玩家对战\n"
             "精灵切磋 接受/拒绝 - 回应切磋邀请\n\n"
             "📌 战斗内指令\n"
@@ -324,7 +315,7 @@ class PlayerHandlers:
         stamina = max(0, int(self.plugin.daily_stamina_reward))
 
         await self.pm.add_currency(user_id, coins=coins)
-        await self.pm.add_exp(user_id, exp)
+        trainer = await self.pm.add_exp(user_id, exp)
         await self.pm.restore_stamina(user_id, stamina)
         await self.pm.update_player(user_id, {"last_daily_reward": today})
 
@@ -347,6 +338,7 @@ class PlayerHandlers:
             f"✨ 经验 +{exp}\n"
             f"⚡ 体力 +{stamina}\n"
             f"{card_line}"
+            + (f"{trainer['text']}\n" if trainer.get("leveled_up") else "") +
             f"━━━━━━━━━━━━\n"
             f"明天继续签到有惊喜哦~"
         )
@@ -788,7 +780,7 @@ class PlayerHandlers:
                         + (f"，稀有遇见率 +{round((rare_bonus - 1) * 100)}%" if rare_bonus else "") + "\n"
                         f"⏱️ 持续: {duration} 分钟\n"
                         f"━━━━━━━━━━━━\n"
-                        f"💡 在探索和战斗中将自动生效！"
+                        f"💡 在战斗中将自动生效！"
                     )
                 else:
                     await self.pm.add_item(user_id, item["id"], 1)
@@ -946,42 +938,33 @@ class PlayerHandlers:
                 text += f"\n✅ 今天已签到，已补发 💎{daily}"
             yield event.plain_result(text)
 
-        # ==================== 探索道具 (tool) ====================
+        # ==================== 爬塔道具 (tool) ====================
         elif item_type == "tool":
-            exp_map = self.plugin.world_manager.get_active_map(user_id)
-            if not exp_map:
-                yield event.plain_result(f"❌ {item['name']} 只能在探索地图时使用")
-                return
-            if effect.get("teleport"):
+            if effect.get("skip_floor"):
                 if self.plugin.battle_handlers.has_active_battle(user_id):
-                    yield event.plain_result("⚔️ 战斗中不能传送，请先结束战斗")
+                    yield event.plain_result("⚔️ 战斗中不能使用，请先结束战斗")
                     return
                 if not await consume():
                     yield event.plain_result(missing)
                     return
-                goal = self.plugin.world_manager.teleport_to_goal(user_id)
-                if not goal:
+                reason = await self.plugin.tower_handlers.skip_floor(user_id)
+                if reason:
                     await self.pm.add_item(user_id, item["id"], 1)
-                    yield event.plain_result("💡 目的地就在你身旁，道具未消耗")
+                    yield event.plain_result(f"❌ {reason}，道具未消耗")
                     return
-                yield event.plain_result(f"🌀 使用了 {item['name']}，传送到了{goal}身旁！")
-                async for result in self.plugin.explore_handlers.cmd_map(event):
-                    yield result
-                return
-            if not effect.get("reveal_map"):
+                floor = (await self.pm.get_player(user_id))["tower_floor"]
+                yield event.plain_result(
+                    f"🌀 使用了 {item['name']}，直接通过第 {floor} 层（没有通关奖励）\n"
+                    f"💡 发送「精灵爬塔」挑战{self.plugin.tower_handlers.floor_text(floor + 1)}"
+                )
+            elif effect.get("rare_chests"):
+                if not await consume():
+                    yield event.plain_result(missing)
+                    return
+                left = await self.pm.add_charges(user_id, self.pm.RADAR, int(effect["rare_chests"]), item["name"])
+                yield event.plain_result(f"📡 使用了 {item['name']}，接下来 {left} 次爬塔胜利必定发现稀有宝箱！")
+            else:
                 yield event.plain_result(f"❌ {item['name']} 的效果尚未实现，道具未消耗")
-                return
-            if all(c.is_visible or c.is_explored for c in exp_map.cells.values()):
-                yield event.plain_result("🗺️ 地图已经全部可见，道具未消耗")
-                return
-            if not await consume():
-                yield event.plain_result(missing)
-                return
-            for cell in exp_map.cells.values():
-                cell.is_visible = True
-            yield event.plain_result(f"📡 使用了 {item['name']}，整张地图已显示！")
-            async for result in self.plugin.explore_handlers.cmd_map(event):
-                yield result
 
         # ==================== 可兑换材料 ====================
         elif effect.get("exchange_count"):

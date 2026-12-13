@@ -188,7 +188,6 @@ class Database:
                         exp INTEGER DEFAULT 0,
                         wins INTEGER DEFAULT 0,
                         losses INTEGER DEFAULT 0,
-                        current_region TEXT DEFAULT 'starter_forest',
                         team_slots TEXT DEFAULT '[]',
                         titles TEXT DEFAULT '[]',
                         achievements TEXT DEFAULT '[]',
@@ -262,7 +261,7 @@ class Database:
             logger.info("[精灵世界/DB] 迁移: 添加 active_buffs 列到 players 表")
 
         
-        # 添加 game_state 列（如果不存在）- 用于存储探索/战斗状态
+        # 添加 game_state 列（如果不存在）- 用于存储战斗状态
         if 'game_state' not in columns:
             cursor.execute("ALTER TABLE players ADD COLUMN game_state TEXT DEFAULT ''")
             logger.info("[精灵世界/DB] 迁移: 添加 game_state 列到 players 表")
@@ -314,7 +313,6 @@ class Database:
             "exp": 0,
             "wins": 0,
             "losses": 0,
-            "current_region": "starter_forest",
             "team_slots": [],
             "titles": [],
             "achievements": [],
@@ -331,13 +329,13 @@ class Database:
                 cursor.execute('''
                     INSERT INTO players (
                         user_id, name, coins, diamonds, stamina, max_stamina,
-                        level, exp, wins, losses, current_region, team_slots,
+                        level, exp, wins, losses, team_slots,
                         titles, achievements, settings, last_stamina_update,
                         last_daily_reward, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ''', (
                     user_id, name, 1000, 0, 100, 100,
-                    1, 0, 0, 0, "starter_forest", "[]",
+                    1, 0, 0, 0, "[]",
                     "[]", "[]", "{}", now,
                     None, now, now
                 ))
@@ -482,7 +480,7 @@ class Database:
         Returns:
             {"leveled_up": bool, "new_level": int}
         """
-        result = {"leveled_up": False, "new_level": 0}
+        result = {"leveled_up": False, "new_level": 0, "levels": 0}
 
         with self._lock:
             with self._get_connection() as conn:
@@ -503,6 +501,7 @@ class Database:
                         current_exp -= exp_needed
                         current_level += 1
                         result["leveled_up"] = True
+                        result["levels"] += 1
                     else:
                         break
 
@@ -1038,9 +1037,8 @@ class Database:
             params.extend([like, like])
         if state_filter == "active":
             where_parts.append("COALESCE(p.game_state, '') != ''")
-        elif state_filter in ("exploring", "battling"):
-            where_parts.append("p.game_state = ?")
-            params.append(state_filter)
+        elif state_filter == "battling":
+            where_parts.append("p.game_state = 'battling'")
         elif state_filter == "idle":
             where_parts.append("COALESCE(p.game_state, '') = ''")
 
@@ -1055,7 +1053,7 @@ class Database:
                 cursor.execute(f'''
                     SELECT p.user_id, p.name, p.level, p.exp, p.coins, p.diamonds,
                            p.stamina, p.max_stamina, p.wins, p.losses,
-                           p.current_region, p.game_state, p.game_state_data,
+                           COALESCE(p.tower_floor, 0) AS tower_floor, p.game_state, p.game_state_data,
                            p.last_daily_reward, p.created_at, p.updated_at,
                            (SELECT COUNT(*) FROM monsters WHERE owner_id = p.user_id) AS monster_count,
                            (SELECT COUNT(*) FROM monsters WHERE owner_id = p.user_id AND is_in_team = 1) AS team_count,
@@ -1069,7 +1067,7 @@ class Database:
                 return rows, total
 
     def get_active_state_players(self) -> List[Dict]:
-        """获取当前处于探索或战斗状态的所有玩家"""
+        """获取当前处于战斗状态的所有玩家"""
         with self._lock:
             with self._get_connection() as conn:
                 cursor = conn.cursor()
@@ -1178,7 +1176,7 @@ class Database:
         return healed
 
     def clear_all_game_states(self) -> int:
-        """清空所有玩家的探索/战斗状态"""
+        """清空所有玩家的战斗状态"""
         now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         with self._lock:
             with self._get_connection() as conn:
@@ -1261,7 +1259,7 @@ class Database:
         获取玩家游戏状态
         
         Returns:
-            (state, state_data) - state为状态类型(exploring/battling/idle)，state_data为JSON数据
+            (state, state_data) - state为状态类型(battling，空闲为空)，state_data为JSON数据
         """
         with self._lock:
             with self._get_connection() as conn:
@@ -1287,7 +1285,7 @@ class Database:
         
         Args:
             user_id: 用户ID
-            state: 状态类型 (exploring/battling/idle)
+            state: 状态类型 (battling)
             state_data: 状态相关数据
         """
         if state_data is None:

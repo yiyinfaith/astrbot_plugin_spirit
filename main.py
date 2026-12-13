@@ -10,12 +10,11 @@ from astrbot.api.event import AstrMessageEvent, filter
 from astrbot.api.star import Context, Star, StarTools
 from astrbot.core.star.filter.command import GreedyStr
 
-from .core import BattleSystem, ConfigManager, PlayerManager, WorldManager
+from .core import BattleSystem, ConfigManager, PlayerManager
 from .core.forward import maybe_forward
 from .database import Database
 from .handlers import (
     BattleHandlers,
-    ExploreHandlers,
     MonsterHandlers,
     PlayerHandlers,
     PvpHandlers,
@@ -83,7 +82,6 @@ class SpiritGamePlugin(Star):
             self.db.rename_item("VIP体力药水", "大体力药水")
         self.player_manager = PlayerManager(self.db, self.game_config)
         self.battle_system = BattleSystem(self.game_config, self.player_manager)
-        self.world_manager = WorldManager(self.game_config)
 
         # 读取配置并同步到各核心子系统
         self._load_settings()
@@ -92,13 +90,8 @@ class SpiritGamePlugin(Star):
         self.player_handlers = PlayerHandlers(self)
         self.monster_handlers = MonsterHandlers(self)
         self.battle_handlers = BattleHandlers(self)
-        self.explore_handlers = ExploreHandlers(self)
         self.tower_handlers = TowerHandlers(self)
         self.pvp_handlers = PvpHandlers(self)
-
-        # 注入双向依赖（避免循环引用）
-        self.explore_handlers.set_battle_handlers(self.battle_handlers)
-        self.battle_handlers.set_explore_handlers(self.explore_handlers)
 
         # ==================== 注册 AstrBot 面板内嵌 WebUI 接口 ====================
         self.admin_api = SpiritAdminAPI(self)
@@ -128,6 +121,7 @@ class SpiritGamePlugin(Star):
         self.max_monster_capacity = _safe_int(game_settings.get("max_monster_capacity"), 100, 6, 9999)
         self.heal_cost = _safe_int(game_settings.get("heal_cost"), 100, 0, 1000000)
         self.heal_cost_per_level = _safe_int(game_settings.get("heal_cost_per_level"), 5, 0, 100000)
+        self.free_heals = _safe_int(game_settings.get("free_heals"), 3, 0, 1000)
         self.battle_stamina_cost = _safe_int(game_settings.get("battle_stamina_cost"), 5, 0, 1000)
         self.tower_stamina_cost = _safe_int(game_settings.get("tower_stamina_cost"), 10, 0, 1000)
 
@@ -146,19 +140,16 @@ class SpiritGamePlugin(Star):
         self.coin_multiplier = _safe_float(battle_settings.get("coin_multiplier"), 1.0, 0.1, 100.0)
         self.catch_rate_multiplier = _safe_float(battle_settings.get("catch_rate_multiplier"), 1.0, 0.1, 20.0)
 
-        # 探索地图设置
-        map_settings = cfg.get("map_settings") if isinstance(cfg.get("map_settings"), dict) else {}
-        self.default_map_size = str(map_settings.get("default_map_size") or "medium")
-        self.fog_of_war = bool(map_settings.get("fog_of_war", True))
-        self.monster_encounter_rate = _safe_int(map_settings.get("monster_encounter_rate"), 30, 0, 100)
-        self.treasure_rate = _safe_int(map_settings.get("treasure_rate"), 15, 0, 100)
-        self.rare_encounter_rate = _safe_int(map_settings.get("rare_encounter_rate"), 5, 0, 100)
+        # 无尽塔设置：胜利后遇到宝箱与事件的概率
+        tower_settings = cfg.get("tower_settings") if isinstance(cfg.get("tower_settings"), dict) else {}
+        self.treasure_rate = _safe_int(tower_settings.get("treasure_rate"), 40, 0, 100)
+        self.rare_treasure_rate = _safe_int(tower_settings.get("rare_treasure_rate"), 10, 0, 100)
+        self.event_rate = _safe_int(tower_settings.get("event_rate"), 20, 0, 100)
 
         # 调试设置
         debug = cfg.get("debug") if isinstance(cfg.get("debug"), dict) else {}
         self.debug_mode = bool(debug.get("enabled", False))
         self.show_damage_details = bool(debug.get("show_damage_details", False))
-        self.show_hidden_cells = bool(debug.get("show_hidden_cells", False))
         self.auto_win = bool(debug.get("auto_win", False))
 
         # 同步到核心子系统
@@ -167,13 +158,6 @@ class SpiritGamePlugin(Star):
             max_stamina=self.max_stamina,
             max_team_size=self.max_team_size,
             max_monster_capacity=self.max_monster_capacity,
-        )
-        self.world_manager.apply_settings(
-            default_map_size=self.default_map_size,
-            fog_of_war=self.fog_of_war,
-            monster_encounter_rate=self.monster_encounter_rate,
-            treasure_rate=self.treasure_rate,
-            rare_encounter_rate=self.rare_encounter_rate,
         )
         self.battle_system.apply_settings(
             catch_rate_multiplier=self.catch_rate_multiplier,
@@ -233,14 +217,16 @@ class SpiritGamePlugin(Star):
             "max_monster_capacity": self.max_monster_capacity,
             "heal_cost": self.heal_cost,
             "heal_cost_per_level": self.heal_cost_per_level,
+            "free_heals": self.free_heals,
             "battle_stamina_cost": self.battle_stamina_cost,
             "tower_stamina_cost": self.tower_stamina_cost,
             "daily_reward_enabled": self.daily_reward_enabled,
             "exp_multiplier": self.exp_multiplier,
             "coin_multiplier": self.coin_multiplier,
             "catch_rate_multiplier": self.catch_rate_multiplier,
-            "default_map_size": self.default_map_size,
-            "fog_of_war": self.fog_of_war,
+            "treasure_rate": self.treasure_rate,
+            "rare_treasure_rate": self.rare_treasure_rate,
+            "event_rate": self.event_rate,
             "command_prefix": self.get_command_prefix(),
             "debug_mode": self.debug_mode,
         }
@@ -261,14 +247,6 @@ class SpiritGamePlugin(Star):
         except Exception as exc:
             logger.error(f"[{PLUGIN_NAME}] 指令执行异常: {exc}", exc_info=True)
             yield event.plain_result("❌ 指令执行出错了，请检查参数或稍后重试")
-
-    # ==================== 探索坐标移动（正则单指令） ====================
-
-    @filter.regex(r"^[A-Ha-h][1-8]$")
-    async def cmd_move_coord(self, event: AstrMessageEvent):
-        """探索中移动到指定坐标（需带全局唤醒前缀，如 /A1、/B2）"""
-        async for result in self._guard(event, self.explore_handlers.cmd_move_coord(event)):
-            yield result
 
     # ==================== 基础指令 ====================
 
@@ -369,34 +347,16 @@ class SpiritGamePlugin(Star):
 
     # ==================== 冒险与战斗指令 ====================
 
-    @filter.command("精灵区域")
-    async def cmd_regions(self, event: AstrMessageEvent):
-        """查看可探索区域"""
-        async for result in self._guard(event, self.explore_handlers.cmd_regions(event)):
-            yield result
-
-    @filter.command("精灵探索")
-    async def cmd_explore(self, event: AstrMessageEvent, region_name: str = ""):
-        """探索区域"""
-        async for result in self._guard(event, self.explore_handlers.cmd_explore(event, region_name)):
-            yield result
-
-    @filter.command("精灵地图")
-    async def cmd_map(self, event: AstrMessageEvent):
-        """查看当前探索地图"""
-        async for result in self._guard(event, self.explore_handlers.cmd_map(event)):
-            yield result
-
     @filter.command("精灵战斗")
     async def cmd_battle(self, event: AstrMessageEvent):
-        """发起快速野外战斗"""
+        """与等级相近的野生精灵战斗"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle(event)):
             yield result
 
     @filter.command("精灵爬塔")
-    async def cmd_tower(self, event: AstrMessageEvent, action: str = ""):
-        """查看无尽塔下一层并领取每日补给，填「挑战」开始挑战"""
-        async for result in self._guard(event, self.tower_handlers.cmd_tower(event, action)):
+    async def cmd_tower(self, event: AstrMessageEvent, floor: str = ""):
+        """挑战无尽塔下一层，填层数重打已通过的层"""
+        async for result in self._guard(event, self.tower_handlers.cmd_tower(event, floor)):
             yield result
 
     @filter.command("精灵切磋")
@@ -407,8 +367,8 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵退出")
     async def cmd_exit(self, event: AstrMessageEvent):
-        """战斗中退出当前战斗，探索中结算并离开地图"""
-        async for result in self._guard(event, self.explore_handlers.cmd_exit(event)):
+        """退出当前战斗，切磋中视为认输"""
+        async for result in self._guard(event, self.battle_handlers.cmd_exit(event)):
             yield result
 
     # ==================== 战斗内操作指令 ====================
@@ -469,8 +429,6 @@ class SpiritGamePlugin(Star):
         """插件卸载时清理资源"""
         if hasattr(self, "battle_handlers"):
             self.battle_handlers.clear_all_battles()
-        if hasattr(self, "world_manager"):
-            self.world_manager.clear_all_active_maps()
         if hasattr(self, "db"):
             self.db.close()
         logger.info(f"[{PLUGIN_NAME}] 精灵对战插件已安全卸载")

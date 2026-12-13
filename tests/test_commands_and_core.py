@@ -31,8 +31,7 @@ def test_metadata_and_schema_integrity():
     assert "web_admin" not in schema
     assert "command_prefix" not in schema
     assert not any(k.endswith("_timeout") for k in schema["battle_settings"]["items"])
-    assert "game_action_prefix" not in schema["map_settings"]["items"]
-    assert set(schema.keys()) == {"game_settings", "daily_reward", "battle_settings", "map_settings", "debug"}
+    assert set(schema.keys()) == {"game_settings", "daily_reward", "battle_settings", "tower_settings", "debug"}
 
     reqs = (PLUGIN_ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
     assert "fastapi" not in reqs
@@ -58,9 +57,9 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
             if hasattr(fn, "_event_message_type"):
                 event_listeners.append(attr)
 
-        # 30 条标准指令 + 1 条坐标正则，无全局监听器
-        assert len(cmd_names) == 30
-        assert regex_patterns == [r"^[A-Ha-h][1-8]$"]
+        # 27 条标准指令，无正则与全局监听器
+        assert len(cmd_names) == 27
+        assert regex_patterns == []
         assert event_listeners == []
         for name in cmd_names + aliases:
             assert name.startswith("精灵"), f"指令 {name} 未以「精灵」开头"
@@ -68,7 +67,7 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
         # 确认正式战斗指令均已注册
         for expected in ("精灵技能", "精灵捕捉", "精灵道具", "精灵切换", "精灵退出"):
             assert expected in cmd_names
-        for removed in ("精灵1", "精灵2", "精灵3", "精灵4", "精灵离开", "精灵逃跑"):
+        for removed in ("精灵1", "精灵2", "精灵3", "精灵4", "精灵离开", "精灵逃跑", "精灵区域", "精灵探索", "精灵地图"):
             assert removed not in cmd_names + aliases
 
         # 确认已删除两个原管理员指令、精灵物品及已移除别名
@@ -90,7 +89,7 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
         assert sorted(listed) == sorted(cmd_names)
 
         # 图片渲染失败时降级为文本，文案不含旧指令组格式、已移除指令或管理员指令
-        def _broken(prefix):
+        def _broken():
             raise OSError("font missing")
 
         monkeypatch.setattr(sys.modules["astrbot_plugin_spirit.handlers.player_handlers"], "get_help_image_bytes", _broken)
@@ -106,7 +105,8 @@ def test_commands_prefix_and_no_admin_commands(tmp_path, monkeypatch):
         assert "精灵战斗" in help_text
         assert "精灵切换" in help_text
         assert "精灵道具" in help_text
-        assert "精灵退出" in help_text
+        assert "精灵退出" in help_text and "精灵爬塔" in help_text
+        assert "区域" not in help_text and "探索" not in help_text
         assert "精灵离开" not in help_text and "精灵逃跑" not in help_text and "精灵1" not in help_text
 
         # 确认已注册 WebUI 接口
@@ -138,14 +138,10 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
             "coin_multiplier": 1.5,
             "catch_rate_multiplier": 1.8,
         },
-        "map_settings": {
-            "default_map_size": "small",
-            "fog_of_war": False,
-        },
+        "tower_settings": {"treasure_rate": 5, "rare_treasure_rate": 6, "event_rate": 7},
         "debug": {
             "auto_win": True,
             "show_damage_details": True,
-            "show_hidden_cells": True,
         },
     }
     plugin, _ = load_plugin(tmp_path, cfg)
@@ -153,8 +149,7 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
         assert plugin.player_manager.MAX_TEAM_SIZE == 5
         assert plugin.player_manager.MAX_MONSTER_CAPACITY == 80
         assert plugin.player_manager.STAMINA_RECOVERY_MINUTES == 3
-        assert plugin.world_manager.fog_of_war is False
-        assert plugin.world_manager.default_map_size == "small"
+        assert (plugin.treasure_rate, plugin.rare_treasure_rate, plugin.event_rate) == (5, 6, 7)
         assert plugin.battle_system.catch_rate_multiplier == 1.8
         assert plugin.battle_system.auto_win is True
         assert plugin.get_command_prefix() == "/"
@@ -188,7 +183,7 @@ def test_quick_battle_and_registered_battle_commands(tmp_path):
 
             # 0. 非战斗态发战斗指令给出清晰提示
             idle_out = await run_cmd(plugin.cmd_exit(FakeEvent("u2", "精灵退出")))
-            assert "没有在探索或战斗中" in str(idle_out[0])
+            assert "没有在战斗中" in str(idle_out[0])
 
             # 1. 发起快速野外战斗（原版此处必崩溃）
             ev_start = FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")
@@ -224,10 +219,10 @@ def test_quick_battle_and_registered_battle_commands(tmp_path):
         asyncio.run(plugin.terminate())
 
 
-def test_merged_bag_forward_and_coord_regex(tmp_path):
+def test_merged_bag_forward_and_exit_from_other_session(tmp_path):
     from astrbot_stub import FakeNodes
 
-    plugin, _ = load_plugin(tmp_path, {"map_settings": {"fog_of_war": False}})
+    plugin, _ = load_plugin(tmp_path, {})
     try:
         async def scenario():
             from astrbot_plugin_spirit.core.monster import MonsterInstance
@@ -270,49 +265,14 @@ def test_merged_bag_forward_and_coord_regex(tmp_path):
             ms = await plugin.player_manager.get_monsters("u3")
             assert ms[0]["current_hp"] == ms[0]["max_hp"]
 
-            # 非探索态发坐标正则，应静默忽略
-            ev_idle_coord = FakeEvent("u3", "A1", is_wake=True, consumed_prefix="/")
-            assert await run_cmd(plugin.cmd_move_coord(ev_idle_coord)) == []
-            assert ev_idle_coord.stopped is False
-
-            # 探索进入、未唤醒坐标忽略、唤醒坐标响应与离开状态清理
-            exp_out = await run_cmd(plugin.cmd_explore(FakeEvent("u3"), "新手森林"))
-            assert any("新手森林" in str(x) for x in exp_out)
-            st, _ = await plugin.db.async_get_game_state("u3")
-            assert st == "exploring"
-
-            ev_unwaked = FakeEvent("u3", "A1", is_wake=False)
-            assert await run_cmd(plugin.cmd_move_coord(ev_unwaked)) == []
-            assert ev_unwaked.stopped is False
-
-            ev_waked = FakeEvent("u3", "A1", is_wake=True, consumed_prefix="/")
-            move_out = await run_cmd(plugin.cmd_move_coord(ev_waked))
-            assert len(move_out) >= 1
-            assert ev_waked.stopped is True
-
-            # 探索中遇敌（含首领战）：第一次退出只离开战斗并回到地图，第二次才结算离开地图
-            for is_boss in (False, True):
-                data = {"from_explore": True, "region_id": "r", "region_name": "新手森林", "is_boss": is_boss}
-                if is_boss:
-                    data["boss_id"] = next(iter(plugin.game_config.bosses))
-                else:
-                    data["monster_data"] = m.to_dict()
-                await plugin.db.async_set_game_state("u3", "battling", data)
-                await run_cmd(plugin.battle_handlers.start_battle_from_state(FakeEvent("u3"), "u3"))
+            # 换个会话发送也能退出战斗
+            for command in (plugin.cmd_tower, plugin.cmd_battle):
+                await run_cmd(command(FakeEvent("u3")))
                 assert plugin.battle_handlers.get_active_battle("test:group:1001", "u3")
-                # 换个会话发送也能退出
                 out = await run_cmd(plugin.cmd_exit(FakeEvent("u3", "精灵退出", umo="test:private:u3")))
-                assert "已退出当前战斗，回到探索地图" in str(out[0])
+                assert "已退出当前战斗" in str(out[0])
                 assert not plugin.battle_handlers.get_active_battle("test:group:1001", "u3")
-                assert plugin.world_manager.get_active_map("u3") is not None
-                st_mid, st_data = await plugin.db.async_get_game_state("u3")
-                assert st_mid == "exploring" and st_data["region_name"] == "新手森林"
-
-            leave_out = await run_cmd(plugin.cmd_exit(FakeEvent("u3")))
-            assert "探索完成" in str(leave_out[0])
-            assert plugin.world_manager.get_active_map("u3") is None
-            st_after, _ = await plugin.db.async_get_game_state("u3")
-            assert st_after == ""
+                assert await plugin.db.async_get_game_state("u3") == ("", {})
 
         asyncio.run(scenario())
     finally:

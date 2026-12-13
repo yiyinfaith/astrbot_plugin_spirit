@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
+from . import tower
 from .battle.constants import STAT_NAMES_CN, STAT_STAGE_MAX, STATUS_ALIASES, STATUS_NAMES_CN
 from .battle.held_items import describe_equip, get_equip_spec
 from .formulas import GameFormulas
@@ -16,7 +17,7 @@ LINE = "━━━━━━━━━━━━━━━━━━━━"
 KINDS = (("monsters", "精灵"), ("items", "道具"), ("skills", "技能"), ("bosses", "首领"))
 MAX_CANDIDATES = 12
 
-OBTAIN_NAMES = {"rare_treasure": "探索中的稀有宝箱"}
+OBTAIN_NAMES = {"rare_treasure": "无尽塔的稀有宝箱"}
 
 CATEGORY_NAMES = {"physical": "物理", "special": "特殊", "status": "变化"}
 
@@ -214,13 +215,24 @@ class Encyclopedia:
         if sources:
             lines.append("由 " + "、".join(sources) + " 进化而来")
 
-        regions = []
-        for rid, r in self.config.regions.items():
-            if any(w.get("monster_id") == d.get("id") for w in r.get("wild_monsters", [])):
-                low, high = (r.get("level_range") or [1, 10])[:2]
-                regions.append(f"{r.get('name', rid)}(Lv.{low}-{high})")
-        lines.append("出没区域：" + ("、".join(regions) or "无（快速战斗可能遇到）"))
+        lines.append(f"野外出没：{self._habitat(d.get('id'))}")
         return lines
+
+    def _habitat(self, monster_id: str) -> str:
+        """出现的等级范围与对应的塔层"""
+        span = tower.wild_range(self.config, monster_id)
+        if not span:
+            return "不在野外出现"
+        low, high = span
+        floors = []
+        for floor in range(1, (len(self.config.bosses) + 2) * tower.BOSS_EVERY):
+            info = tower.floor_info(self.config, floor)
+            if not info["boss"] and low <= info["level"] <= high:
+                floors.append(floor)
+        text = f"Lv.{low} 起" if high >= tower.MAX_LEVEL else f"Lv.{low}~{high}"
+        if not floors:
+            return text
+        return text + (f"，无尽塔第 {floors[0]} 层起" if high >= tower.MAX_LEVEL else f"，无尽塔第 {floors[0]}~{floors[-1]} 层")
 
     def _item(self, d: Dict, inventory: Dict[str, int]) -> List[str]:
         lines = [
@@ -325,10 +337,6 @@ class Encyclopedia:
 
     def _boss(self, d: Dict) -> List[str]:
         rewards = d.get("rewards") or {}
-        regions = [
-            r.get("name", rid) for rid, r in self.config.regions.items()
-            if d.get("id") == r.get("boss") or d.get("id") in (r.get("boss_ids") or [])
-        ]
         lines = [
             f"👹 首领 · {d.get('name')} Lv.{d.get('level', '?')}",
             LINE,
@@ -337,7 +345,7 @@ class Encyclopedia:
             f"受击：{self._matchups(d.get('types', []))}",
             *self._stats(d.get("base_stats") or {}),
             "技能：" + "、".join(self._name("skills", s) for s in d.get("skills", [])),
-            "所在区域：" + ("、".join(regions) or "暂无"),
+            f"把守：无尽塔第 {tower.boss_floor(self.config, d['id'])} 层",
             f"首通奖励：✨{rewards.get('exp', 0)} 💰{rewards.get('coins', 0)} 💎{rewards.get('diamonds', 0)}",
         ]
         drops = [

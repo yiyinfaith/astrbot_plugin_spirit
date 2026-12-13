@@ -1,7 +1,7 @@
 name: astrbot_plugin_spirit
 display_name: 精灵对战
-desc: 精灵养成、迷雾地图探索与回合制对战玩法：收服培养精灵、进化配队、挑战区域首领与商店养成，管理功能内嵌在 AstrBot 面板中。
-short_desc: 精灵养成、迷雾探索与回合制对战玩法，管理功能内嵌 AstrBot 面板。
+desc: 精灵养成、无尽塔与回合制对战玩法：收服培养精灵、进化配队、挑战首领、玩家切磋与商店养成，管理功能内嵌在 AstrBot 面板中。
+short_desc: 精灵养成、无尽塔与回合制对战玩法，管理功能内嵌 AstrBot 面板。
 version: v1.0.0
 author: "一吟Faith"
 logo: logo.png

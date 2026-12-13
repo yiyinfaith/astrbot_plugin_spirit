@@ -52,8 +52,8 @@ class AIController:
         if not skills:
             skills = ["struggle"]  # 默认挣扎
 
-        # AI策略：BOSS与无尽塔更智能
-        if battle.battle_type in (BattleType.BOSS, BattleType.TOWER):
+        # AI策略：BOSS更智能
+        if battle.battle_type == BattleType.BOSS:
             skill_id = self._boss_ai_select_skill(battle, skills)
         else:
             # 普通AI：随机选择

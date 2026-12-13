@@ -445,7 +445,7 @@
   "探索雷达": {
     "id": "探索雷达",
     "name": "探索雷达",
-    "description": "使用后显示当前地图所有隐藏格子",
+    "description": "使用后接下来 3 次爬塔胜利必定发现稀有宝箱",
     "type": "tool",
     "category": "consumable",
     "rarity": 3,
@@ -456,13 +456,13 @@
     "shop_available": true,
     "max_stack": 30,
     "effect": {
-      "reveal_map": true
+      "rare_chests": 3
     }
   },
   "传送石": {
     "id": "传送石",
     "name": "传送石",
-    "description": "探索时使用，直接传送到本图首领身旁；没有首领时传送到出口旁",
+    "description": "直接通过无尽塔的下一层，没有通关奖励，首领层不能跳过",
     "type": "tool",
     "category": "consumable",
     "rarity": 2,
@@ -473,7 +473,7 @@
     "shop_available": true,
     "max_stack": 50,
     "effect": {
-      "teleport": true
+      "skip_floor": true
     }
   },
   "钻石礼包小": {

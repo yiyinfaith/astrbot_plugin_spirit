@@ -15,7 +15,6 @@ class BattleType(Enum):
     BOSS = "boss"           # BOSS战
     PVP = "pvp"             # 玩家对战
     TRAINER = "trainer"     # NPC训练师
-    TOWER = "tower"         # 无尽塔
 
 
 class ActionType(Enum):

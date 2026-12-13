@@ -36,6 +36,10 @@ class PlayerManager:
     MAX_MONSTER_CAPACITY = 100  # 精灵背包上限
     MAX_TEAM_SIZE = 3  # 队伍上限（战斗时可切换的精灵数量）
 
+    # 训练师每升一级的奖励
+    LEVEL_UP_DIAMONDS = 5
+    LEVEL_UP_STAMINA = 20
+
     def __init__(
         self,
         db: "Database",
@@ -169,7 +173,6 @@ class PlayerManager:
             f"🏆 战绩: {player['wins']}胜 {player['losses']}负 ({win_rate:.1f}%)\n"
             f"🗼 无尽塔: {player['tower_floor']} 层\n"
             f"🤺 切磋: {player['pvp_score']} 分（{player['pvp_wins']}胜 {player['pvp_losses']}负）\n"
-            f"📍 当前区域: {player['current_region']}\n"
             f"📅 注册: {player['created_at'][:10]}"
             + (f"\n{'─' * 20}\n{buffs_text}" if buffs_text else "")
         )
@@ -217,9 +220,16 @@ class PlayerManager:
         增加玩家经验
 
         Returns:
-            {"leveled_up": bool, "new_level": int}
+            {"leveled_up": bool, "new_level": int, "levels": int, "text": str}
         """
-        return await self.db.async_add_player_exp(user_id, exp)
+        result = await self.db.async_add_player_exp(user_id, exp)
+        if result["leveled_up"]:
+            diamonds = self.LEVEL_UP_DIAMONDS * result["levels"]
+            stamina = self.LEVEL_UP_STAMINA * result["levels"]
+            await self.add_currency(user_id, diamonds=diamonds)
+            await self.restore_stamina(user_id, stamina)
+            result["text"] = f"🎓 训练师升到了 Lv.{result['new_level']}！奖励 💎{diamonds} 钻石、⚡{stamina} 体力"
+        return result
 
     # ==================== 战斗记录 ====================
 
@@ -440,61 +450,6 @@ class PlayerManager:
         """占用一次当日次数，返回剩余次数，已用完返回 -1"""
         return await self.db.async_use_daily_quota(user_id, key, limit)
 
-    # ==================== 区域管理 ====================
-
-    async def get_unlocked_regions(self, user_id: str) -> Dict[str, Dict]:
-        """玩家已解锁的全部区域"""
-        regions = self.config.regions if self.config else {}
-        return {rid: r for rid, r in regions.items() if (await self.can_enter_region(user_id, rid))[0]}
-
-    async def get_current_region(self, user_id: str) -> str:
-        """获取当前区域"""
-        player = await self.db.async_get_player(user_id)
-        return player["current_region"] if player else "starter_forest"
-
-    async def set_current_region(self, user_id: str, region_id: str) -> bool:
-        """设置当前区域"""
-        return await self.db.async_update_player(user_id, {"current_region": region_id})
-
-    async def can_enter_region(self, user_id: str, region_id: str) -> tuple:
-        """
-        检查是否可以进入区域
-
-        Returns:
-            (can_enter: bool, reason: str)
-        """
-        if not self.config:
-            return (True, "")
-
-        region = self.config.get_item("regions", region_id)
-        if not region:
-            return (False, "区域不存在")
-
-        player = await self.get_player(user_id)
-        if not player:
-            return (False, "玩家不存在")
-
-        unlock_condition = region.get("unlock_requires")  # 与 default_regions.json 字段名保持一致
-        if not unlock_condition:
-            return (True, "")
-
-        condition_type = unlock_condition.get("type")
-
-        if condition_type == "level":
-            # 等级解锁条件：{"type": "level", "value": 10}
-            condition_value = unlock_condition.get("value")
-            if player["level"] < condition_value:
-                return (False, f"需要等级 {condition_value}")
-        elif condition_type == "boss":
-            # BOSS解锁条件：{"type": "boss", "id": "森林守护者"}
-            boss_id = unlock_condition.get("id")
-            if not await self.db.async_is_boss_first_cleared(user_id, boss_id):
-                boss_config = self.config.get_item("bosses", boss_id)
-                boss_name = boss_config.get("name", boss_id) if boss_config else boss_id
-                return (False, f"需要先击败 {boss_name}")
-
-        return (True, "")
-
     # ==================== BOSS记录 ====================
 
     async def record_boss_clear(self, user_id: str, boss_id: str, time_seconds: int = None) -> Dict:
@@ -660,6 +615,29 @@ class PlayerManager:
         await self._save_buffs(user_id, buffs)
         return last_day.strftime("%Y-%m-%d")
 
+    # 按次数消耗的爬塔增益，与限时增益一起保存
+    BLESSING = "tower_blessing"
+    RADAR = "treasure_radar"
+
+    async def add_charges(self, user_id: str, buff_type: str, count: int, source: str, stack: bool = True) -> int:
+        """增加某种增益的次数，返回剩余次数；stack 为 False 时不累加"""
+        buffs = await self.get_active_buffs(user_id)
+        left = buffs.get(buff_type, {}).get("value", 0) if stack else 0
+        buffs[buff_type] = {"value": left + count, "expires_at": "9999-12-31 00:00:00", "source": source}
+        await self._save_buffs(user_id, buffs)
+        return left + count
+
+    async def use_charge(self, user_id: str, buff_type: str) -> bool:
+        """消耗一次增益，没有剩余次数时返回 False"""
+        buffs = await self.get_active_buffs(user_id)
+        if buff_type not in buffs:
+            return False
+        buffs[buff_type]["value"] -= 1
+        if buffs[buff_type]["value"] <= 0:
+            del buffs[buff_type]
+        await self._save_buffs(user_id, buffs)
+        return True
+
     async def get_monthly_card(self, user_id: str) -> Optional[Dict]:
         """返回生效中的月卡，没有则为 None"""
         return (await self.get_active_buffs(user_id)).get(self.MONTHLY_CARD)
@@ -711,6 +689,12 @@ class PlayerManager:
         lines = ["✨ 当前增益效果："]
         
         for buff_type, data in buffs.items():
+            if buff_type == self.BLESSING:
+                lines.append("  💪 力量祝福 下次爬塔开局攻击、特攻提升")
+                continue
+            if buff_type == self.RADAR:
+                lines.append(f"  📡 探索雷达 必得稀有宝箱 (剩余 {data.get('value', 0)} 次)")
+                continue
             name = buff_names.get(buff_type, buff_type)
             value = data.get("value", 1.0)
             expires_at_str = data.get("expires_at", "")

@@ -2,7 +2,7 @@
   "views": {
     "dashboard": {
       "title": "Spirit Battle Admin",
-      "description": "Manage players, spirit inventories, monster templates, skills, regions, bosses, items, and world rules."
+      "description": "Manage players, spirit inventories, monster templates, skills, bosses, items, and world rules."
     }
   }
 }

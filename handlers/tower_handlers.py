@@ -1,4 +1,4 @@
-"""无尽塔指令：查看下一层对手并领取每日补给、挑战、结算。"""
+"""无尽塔指令：挑战下一层或重打已通过的层，胜利后结算首通奖励、宝箱与事件。"""
 
 from __future__ import annotations
 
@@ -8,17 +8,14 @@ from typing import TYPE_CHECKING, Dict, List
 from astrbot.api.event import AstrMessageEvent
 
 from ..core import tower
-from ..core.battle.constants import TRAINER_EXP_PER_LEVEL
+from ..core.monster import MonsterInstance
 
 if TYPE_CHECKING:
-    from ..core.battle.models import BattleState
     from ..main import SpiritGamePlugin
-
-LINE = "━━━━━━━━━━━━━━━━━━━━"
 
 
 def full_hp_copies(team: List[Dict]) -> List[Dict]:
-    """队伍的满血副本：塔内与切磋的伤势不影响平时的精灵"""
+    """队伍的满血副本：切磋的伤势不影响平时的精灵"""
     copies = copy.deepcopy(team)
     for m in copies:
         m.update(current_hp=m.get("max_hp", 1), status=None, status_turns=0)
@@ -36,7 +33,7 @@ class TowerHandlers:
         if reward["diamonds"]:
             parts.append(f"💎{reward['diamonds']} 钻石")
         for item_id, amount in reward["items"]:
-            parts.append(f"📦{(self.config.get_item('items', item_id) or {}).get('name', item_id)}×{amount}")
+            parts.append(f"📦{self.config.get_item('items', item_id).get('name', item_id)}×{amount}")
         return "、".join(parts)
 
     async def _give(self, user_id: str, reward: Dict) -> None:
@@ -44,103 +41,108 @@ class TowerHandlers:
         for item_id, amount in reward["items"]:
             await self.pm.add_item(user_id, item_id, amount)
 
-    async def cmd_tower(self, event: AstrMessageEvent, action: str = ""):
+    def floor_text(self, floor: int) -> str:
+        """一层的简介，如「第 10 层（👹 森林守护者 Lv.15）」"""
+        info = tower.floor_info(self.config, floor)
+        boss = f"👹 {info['boss'].get('name', info['boss_id'])} " if info["boss"] else ""
+        return f"第 {floor} 层（{boss}Lv.{info['level']}）"
+
+    async def cmd_tower(self, event: AstrMessageEvent, floor_text: str = ""):
         """
-        不填：查看下一层阵容并领取每日补给；填「挑战」：开始挑战下一层
-        指令: 精灵爬塔 [挑战]
+        不填：挑战下一层；填层数：重打已通过的层
+        指令: 精灵爬塔 [层数]
         """
         user_id = event.get_sender_id()
-        player = await self.pm.get_player(user_id)
-        if not player:
-            yield event.plain_result("❌ 你还不是训练师哦，发送「精灵注册」")
-            return
-        action = (action or "").strip()
-        if action in ("挑战", "开始"):
-            async for resp in self._challenge(event, user_id, player):
-                yield resp
-            return
-        if action:
-            yield event.plain_result("❌ 用法：「精灵爬塔」查看下一层，「精灵爬塔 挑战」开始挑战")
-            return
-
-        best = player.get("tower_floor") or 0
-        info = tower.build_floor(self.config, best + 1)
-        types = self.config.types
-        enemies = "、".join(
-            f"{e['name']}{''.join(types.get(t, {}).get('icon', '') for t in e.get('types', []))}"
-            for e in info["enemies"]
-        )
-        weather = (self.config.get_item("weathers", info["weather"]) or {}).get("name", "晴朗")
-        lines = [f"🗼 无尽塔 · 已通过 {best} 层"]
-        if best and await self.pm.use_daily_quota(user_id, "tower_supply", 1) >= 0:
-            supply = tower.daily_supply(self.config, best)
-            await self._give(user_id, supply)
-            lines.append(f"🎁 今日补给：{self._reward_text(supply)}")
-        lines += [
-            LINE,
-            f"下一层：第 {info['floor']} 层" + ("（守层者）" if info["guardian"] else ""),
-            f"对手：{enemies}",
-            f"等级：Lv.{info['level']} | 天气：{weather}",
-            f"通关奖励：{self._reward_text(tower.floor_reward(self.config, info['floor']))}",
-            LINE,
-            "塔内全队满血出战，不能用道具和捕捉，伤势不带出塔外",
-            f"💡 发送「精灵爬塔 挑战」开始（消耗 {self.plugin.tower_stamina_cost} 体力）",
-        ]
-        yield event.plain_result("\n".join(lines))
-
-    async def _challenge(self, event: AstrMessageEvent, user_id: str, player: Dict):
         battles = self.plugin.battle_handlers
-        if battles.has_active_battle(user_id):
-            yield event.plain_result("⚔️ 你还有未结束的战斗，请先打完或发送「精灵退出」")
-            return
-        if self.plugin.world_manager.get_active_map(user_id):
-            yield event.plain_result("🗺️ 你正在探索中，请先发送「精灵退出」离开地图")
-            return
-        team = await self.pm.get_team(user_id)
-        if not team:
-            yield event.plain_result("❌ 队伍为空！\n发送「精灵上阵 序号」来组建队伍")
-            return
-        cost = self.plugin.tower_stamina_cost
-        if not await self.pm.consume_stamina(user_id, cost):
-            yield event.plain_result(f"❌ 体力不足！需要 ⚡{cost}，当前 ⚡{player['stamina']}")
+        player = await self.pm.get_player(user_id)
+        team, reply = await battles.ready_team(event, player)
+        if reply:
+            yield reply
             return
 
-        info = tower.build_floor(self.config, (player.get("tower_floor") or 0) + 1)
-        battle = self.plugin.battle_system.create_tower_battle(
-            user_id, full_hp_copies(team), info["enemies"], info["weather"], f"第 {info['floor']} 层"
-        )
-        await self.plugin.db.async_set_game_state(
-            user_id, "battling", {"tower_floor": info["floor"], "from_explore": False}
-        )
-        battles.set_active_battle(event.unified_msg_origin, battle, user_id)
-        async for resp in battles.send_battle_start(event, battle, "🗼 挑战开始！"):
+        next_floor = (player.get("tower_floor") or 0) + 1
+        floor_text = (floor_text or "").strip()
+        digits = floor_text.removeprefix("第").removesuffix("层")
+        floor = next_floor if not floor_text else int(digits) if digits.isdecimal() and len(digits) < 8 else 0
+        if not 1 <= floor <= next_floor:
+            yield event.plain_result(
+                f"❌ 你现在可以挑战第 1~{next_floor} 层\n"
+                "💡 「精灵爬塔」挑战下一层，「精灵爬塔 层数」重打已通过的层"
+            )
+            return
+
+        info = tower.floor_info(self.config, floor)
+        cost = self.plugin.tower_stamina_cost * (tower.BOSS_STAMINA if info["boss"] else 1)
+        if not await self.pm.consume_stamina(user_id, cost):
+            yield event.plain_result(f"❌ 体力不足！{self.floor_text(floor)}需要 ⚡{cost}，当前 ⚡{player['stamina']}")
+            return
+
+        battle = await self._create_battle(user_id, team, info)
+        if not battle:
+            await self.pm.restore_stamina(user_id, cost)
+            yield event.plain_result("❌ 创建战斗失败，体力已退回")
+            return
+
+        title = f"🗼 无尽塔 · 第 {floor} 层" + ("（重打）" if floor < next_floor else "")
+        if await self.pm.use_charge(user_id, self.pm.BLESSING):
+            for m in battle.player_team:
+                for stat in ("attack", "sp_attack"):
+                    m[f"_buff_{stat}"] = tower.BLESSING["percent"]
+                    m[f"_buff_{stat}_turns"] = tower.BLESSING["turns"]
+            title += f"\n💪 力量祝福生效：攻击、特攻提升 {tower.BLESSING['percent']}%（{tower.BLESSING['turns']} 回合）"
+        async for resp in battles.start_battle(event, user_id, battle, title, {"tower_floor": floor}):
             yield resp
 
-    async def finish(self, user_id: str, battle: "BattleState", winner: str, floor: int) -> str:
-        """结算一层，返回结果文本（不改动塔外精灵的血量）"""
-        if winner != "player":
-            return (
-                f"💀 挑战第 {floor} 层失败，最高层仍是第 {floor - 1} 层\n"
-                "💡 塔外的精灵不受影响，提升等级、装备或调整属性搭配后再来"
+    async def _create_battle(self, user_id: str, team: List[Dict], info: Dict):
+        system, weather = self.plugin.battle_system, tower.roll_weather(self.config)
+        if info["boss"]:
+            return system.create_boss_battle(
+                user_id, team, info["boss_id"], weather, level=info["level"], power=info["power"]
             )
-        # 战斗期间进度已变动（例如被后台修改）时不重复发奖
-        if not await self.plugin.db.async_clear_tower_floor(user_id, floor):
-            return f"🏆 战胜了第 {floor} 层的对手，但该层已经结算过，没有奖励"
+        if not self.config.monsters:
+            return None
+        template = tower.roll_wild(self.config, info["level"], await self.pm.get_rare_multiplier(user_id))
+        monster = MonsterInstance.from_template(template, level=info["level"], config_manager=self.config).to_dict()
+        tower.strengthen(monster, info["power"])
+        return system.create_wild_battle(user_id, team, monster, weather)
 
-        reward = tower.floor_reward(self.config, floor)
-        await self._give(user_id, reward)
-        rate = self.plugin.exp_multiplier * await self.pm.get_buff_multiplier(user_id, "exp_rate")
-        exp = int(battle.exp_gained * rate)
-        trainer_exp = int(max(e.get("level", 1) for e in battle.enemy_team) * TRAINER_EXP_PER_LEVEL * rate)
-        trainer = await self.pm.add_exp(user_id, trainer_exp)
-        lines = [
-            f"🏆 通过第 {floor} 层！",
-            LINE,
-            f"获得 {self._reward_text(reward)}",
-            f"获得 ✨{exp} 精灵经验、🎓{trainer_exp} 训练师经验",
-        ]
-        if trainer.get("leveled_up"):
-            lines.append(f"🎓 训练师升到了 Lv.{trainer['new_level']}！")
-        lines += await self.plugin.battle_handlers.grant_monster_exp(await self.pm.get_team(user_id), exp)
-        lines.append("💡 发送「精灵爬塔」查看下一层，「精灵爬塔 挑战」直接继续")
-        return "\n".join(lines)
+    async def settle(self, user_id: str, floor: int) -> List[str]:
+        """通过一层后的结算（战胜或捕捉），返回结果文本"""
+        lines = []
+        if await self.plugin.db.async_clear_tower_floor(user_id, floor):
+            reward = tower.first_clear_reward(self.config, floor)
+            await self._give(user_id, reward)
+            lines.append(f"🗼 首次通过第 {floor} 层！获得 {self._reward_text(reward)}")
+        event_text = await self._event(user_id, tower.floor_info(self.config, floor)["level"])
+        if event_text:
+            lines.append(event_text)
+        best = (await self.pm.get_player(user_id)).get("tower_floor") or 0
+        lines.append(f"💡 发送「精灵爬塔」挑战{self.floor_text(best + 1)}")
+        return lines
+
+    async def _event(self, user_id: str, level: int) -> str:
+        p = self.plugin
+        luck = await self.pm.get_rare_multiplier(user_id)
+        radar = await self.pm.use_charge(user_id, self.pm.RADAR)
+        kind = "rare_chest" if radar else tower.roll_event(p.treasure_rate, p.rare_treasure_rate * luck, p.event_rate)
+        if kind in ("chest", "rare_chest"):
+            reward = tower.open_chest(self.config, level, kind == "rare_chest")
+            await self._give(user_id, reward)
+            return f"{'🌟 发现稀有宝箱' if kind == 'rare_chest' else '🎁 发现宝箱'}：{self._reward_text(reward)}"
+        if kind == "heal":
+            await self.pm.change_team_hp(user_id, tower.HEAL_PERCENT)
+            return f"💚 发现治愈泉水，队伍中未倒下的精灵恢复 {tower.HEAL_PERCENT}% HP"
+        if kind == "blessing":
+            await self.pm.add_charges(user_id, self.pm.BLESSING, 1, "力量祝福", stack=False)
+            return f"⬆️ 获得力量祝福，下次爬塔开局攻击、特攻提升 {tower.BLESSING['percent']}%"
+        if kind == "trap":
+            await self.pm.change_team_hp(user_id, -tower.TRAP_PERCENT)
+            return f"💥 踩中陷阱，队伍精灵损失 {tower.TRAP_PERCENT}% HP"
+        return ""
+
+    async def skip_floor(self, user_id: str) -> str:
+        """使用传送石跳过下一层，返回失败原因，成功为空字符串"""
+        floor = ((await self.pm.get_player(user_id)).get("tower_floor") or 0) + 1
+        if tower.floor_info(self.config, floor)["boss"]:
+            return f"{self.floor_text(floor)}有首领把守，不能跳过"
+        return "" if await self.plugin.db.async_clear_tower_floor(user_id, floor) else "楼层进度刚刚发生变化，请重试"

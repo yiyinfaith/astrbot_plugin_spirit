@@ -1,122 +1,181 @@
-"""无尽塔：每层阵容由层数固定生成（全服相同），难度随层数无上限提升。"""
+"""无尽塔规则：每层的等级与首领、野外出现的精灵、胜利后的宝箱与事件。
+
+每 10 层由一位首领把守，首领按等级从低到高排列；其余层随机出现该等级的野生精灵，可以捕捉。
+全部首领打完后从头轮换，对手等级继续升高，满级后属性逐层增强，没有尽头。
+"""
 
 from __future__ import annotations
 
 import random
-from typing import TYPE_CHECKING, Dict, List
-
-from .monster import MonsterInstance
+from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:
     from .config_manager import ConfigManager
 
-GUARDIAN_EVERY = 10  # 每隔多少层出现一位守层者
+BOSS_EVERY = 10        # 每隔多少层出现一位首领
+START_LEVEL = 2        # 第 1 层从这个等级往上涨
+EARLY_CURVE = 1.4
 MAX_LEVEL = 100
-OVER_LEVEL_BONUS = 0.03  # 精灵满级后，每多一层属性提升的比例
-TYPE_VARIETY_SKILLS = 4
+LEVEL_PER_FLOOR = 2    # 首领轮换一遍之后，每层提升的等级
+POWER_PER_FLOOR = 0.005  # 满级之后，每层提升的属性比例
+REWARD_MULTIPLIER = 4  # 塔内普通层的经验与金币是野外战斗的几倍
+BOSS_STAMINA = 2       # 首领层的体力消耗倍数
 
-# 进化链之外的高星精灵从多少级开始出现
-RARE_MIN_LEVEL = {4: 20, 5: 35}
+# 精灵从多少级开始出现在野外：能进化的幼年形态较早，单独成型的按稀有度
+BASE_FORM_LEVEL = {4: 12, 5: 25}
+FINAL_FORM_LEVEL = {3: 10, 4: 20, 5: 35}
+OUTGROWN_LEVELS = 15  # 幼年形态在超过进化等级这么多级之后不再出现
+RARITY_WEIGHTS = {1: 30, 2: 30, 3: 24, 4: 12, 5: 4}
 
-# 守层奖励，按第几个守层者循环
-GUARDIAN_ITEMS = [("魔力结晶", 5), ("远古符文", 1), ("星辰之沙", 2), ("龙之精华", 1), ("传说宝箱", 1)]
+# 首领轮换一遍之后，每个首领层的首通道具（循环）
+LATER_BOSS_ITEMS = [("魔力结晶", 5), ("远古符文", 1), ("星辰之沙", 2), ("龙之精华", 1), ("传说宝箱", 1)]
 
+COMMON_LOOT = ("治疗药水", "精灵球", "解毒剂", "精灵之尘")
+RARE_LOOT = (("远古符文", 0.35), ("钻石礼包小", 0.2), ("幸运四叶草", 0.05))
 
-def floor_level(floor: int) -> int:
-    return min(MAX_LEVEL, 3 + 2 * floor)
-
-
-def is_guardian(floor: int) -> bool:
-    return floor % GUARDIAN_EVERY == 0
-
-
-def enemy_count(floor: int) -> int:
-    if is_guardian(floor):
-        return 1
-    return 1 if floor < 10 else 2 if floor < 25 else 3
+BLESSING = {"percent": 20, "turns": 5}
+HEAL_PERCENT = 30
+TRAP_PERCENT = 15
 
 
-def _candidates(config: "ConfigManager", level: int) -> List[Dict]:
-    """该等级下合理出现的精灵：未到进化等级的用幼年形态，到了就用进化后的形态"""
-    evolved_from: Dict[str, int] = {}
-    for template in config.monsters.values():
-        evo = template.get("evolution") or {}
-        target = evo.get("to") or evo.get("evolves_to")
-        if target:
-            evolved_from[target] = evo.get("level") or evo.get("level_required") or 0
-    result = []
+# ==================== 楼层 ====================
+
+def is_boss_floor(floor: int) -> bool:
+    return floor % BOSS_EVERY == 0
+
+
+def boss_order(config: "ConfigManager") -> List[Tuple[str, Dict]]:
+    """首领出场顺序：按等级从低到高"""
+    return sorted(config.bosses.items(), key=lambda x: x[1].get("level", 1))
+
+
+def boss_floor(config: "ConfigManager", boss_id: str) -> int:
+    """首领第一次出现在第几层"""
+    return ([bid for bid, _ in boss_order(config)].index(boss_id) + 1) * BOSS_EVERY
+
+
+def _strength(boss: Dict) -> int:
+    return sum((boss.get("base_stats") or {}).values())
+
+
+def floor_info(config: "ConfigManager", floor: int) -> Dict:
+    """返回 {"floor", "level", "power", "boss_id", "boss", "first_round"}；非首领层 boss_id 为空"""
+    order = boss_order(config)
+    index, step = (floor - 1) // BOSS_EVERY, (floor - 1) % BOSS_EVERY + 1
+    power = 1.0
+    if index < len(order):
+        low = order[index - 1][1].get("level", 1) if index else START_LEVEL
+        high = order[index][1].get("level", 1)
+        # 最开始的几层涨得慢一些，给只有一只初始精灵的新手留出练级空间
+        progress = (step / BOSS_EVERY) ** (1 if index else EARLY_CURVE)
+        level = round(low + (high - low) * progress)
+    else:
+        last = order[-1][1].get("level", 1) if order else START_LEVEL
+        raw = last + LEVEL_PER_FLOOR * (floor - len(order) * BOSS_EVERY)
+        level = min(MAX_LEVEL, raw)
+        power += max(0, raw - MAX_LEVEL) / LEVEL_PER_FLOOR * POWER_PER_FLOOR
+
+    info = {"floor": floor, "level": max(1, level), "power": power, "boss_id": "", "boss": None,
+            "first_round": index < len(order)}
+    if order and is_boss_floor(floor):
+        info["boss_id"], info["boss"] = order[index % len(order)]
+        if not info["first_round"]:
+            # 再次登场时，基础属性偏低的首领补足到平均水平，不会比前面的层更弱
+            average = sum(_strength(b) for _, b in order) / len(order)
+            info["power"] *= max(1, average / (_strength(info["boss"]) or average or 1))
+    return info
+
+
+def roll_weather(config: "ConfigManager") -> str:
+    """多数时候晴朗，其余随机一种天气"""
+    others = [w for w in config.weathers if w != "clear"]
+    return random.choice(others) if others and random.random() < 0.35 else "clear"
+
+
+# ==================== 野外精灵 ====================
+
+def _evolution(template: Dict) -> Tuple[str, int]:
+    evo = template.get("evolution") or {}
+    return evo.get("to") or evo.get("evolves_to") or "", evo.get("level") or evo.get("level_required") or 0
+
+
+def wild_range(config: "ConfigManager", monster_id: str) -> Optional[Tuple[int, int]]:
+    """精灵在野外出现的等级范围；不会在野外出现时返回 None"""
+    template = config.monsters[monster_id]
+    if template.get("wild_weight") == 0:
+        return None
+    rarity = template.get("rarity", 3)
+    target, grown = _evolution(template)
+    low = template.get("wild_level") or max(
+        (_evolution(t)[1] for t in config.monsters.values() if _evolution(t)[0] == monster_id),
+        default=(BASE_FORM_LEVEL if target else FINAL_FORM_LEVEL).get(rarity, 1),
+    )
+    return low, max(low, grown + OUTGROWN_LEVELS) if target and grown else MAX_LEVEL
+
+
+def wild_pool(config: "ConfigManager", level: int, rare_bonus: float = 1.0) -> Dict[str, float]:
+    """某等级下可能遇到的精灵及权重，越稀有越少见"""
+    pool = {}
     for mid, template in config.monsters.items():
-        evo = template.get("evolution") or {}
-        grown_up = evo.get("level") or evo.get("level_required") or MAX_LEVEL + 1
-        minimum = evolved_from.get(mid, RARE_MIN_LEVEL.get(template.get("rarity", 3), 0))
-        if minimum <= level < grown_up:
-            result.append(template)
-    return result or list(config.monsters.values())
+        span = wild_range(config, mid)
+        if span and span[0] <= level <= span[1]:
+            rarity = template.get("rarity", 3)
+            weight = template.get("wild_weight") or RARITY_WEIGHTS.get(rarity, 24)
+            pool[mid] = weight * (rare_bonus if rarity >= 4 else 1)
+    return pool or {mid: 1 for mid in config.monsters}
 
 
-def _pick_skills(monster: MonsterInstance, config: "ConfigManager") -> List[str]:
-    """从该等级能学的技能里选威力最高的几个，尽量覆盖不同属性"""
-    pool = [s for s in [*monster.skills, *monster.get_learnable_skills(config)] if config.get_item("skills", s)]
-    pool.sort(key=lambda s: -(config.get_item("skills", s).get("power") or 0))
-    chosen, types = [], set()
-    for skill_id in pool:
-        skill_type = config.get_item("skills", skill_id).get("type")
-        if skill_type not in types:
-            types.add(skill_type)
-            chosen.append(skill_id)
-    chosen += [s for s in pool if s not in chosen]
-    return chosen[:TYPE_VARIETY_SKILLS] or monster.skills
+def roll_wild(config: "ConfigManager", level: int, rare_bonus: float = 1.0) -> Dict:
+    """随机抽取一只野生精灵的模板"""
+    pool = wild_pool(config, level, rare_bonus)
+    return config.monsters[random.choices(list(pool), list(pool.values()))[0]]
 
 
-def build_floor(config: "ConfigManager", floor: int) -> Dict:
-    """返回 {"floor", "level", "weather", "guardian", "enemies"}"""
-    rng = random.Random(f"spirit-tower-{floor}")
-    level, guardian = floor_level(floor), is_guardian(floor)
-    pool = _candidates(config, level)
-    if guardian:
-        top = max(t.get("rarity", 3) for t in pool)
-        pool = [t for t in pool if t.get("rarity", 3) == top]
-    templates = rng.sample(pool, min(enemy_count(floor), len(pool)))
-
-    extra = max(0, floor - (MAX_LEVEL - 3) // 2) * OVER_LEVEL_BONUS
-    enemies = []
-    for template in templates:
-        monster = MonsterInstance.from_template(
-            template, level=level, config_manager=config, nature_id="hardy",
-            ivs={s: 15 for s in ("hp", "attack", "defense", "sp_attack", "sp_defense", "speed")},
-        )
-        monster.skills = _pick_skills(monster, config)
-        data = monster.to_dict()
-        power = (1 + extra) * (1.1 if guardian else 1)
-        data["stats"] = {k: int(v * power) for k, v in data["stats"].items()}
-        data["max_hp"] = int(data["max_hp"] * (1 + extra) * (2.5 if guardian else 1))
-        data["stats"]["hp"] = data["current_hp"] = data["max_hp"]
-        if guardian:
-            data["name"] = f"守层者·{data['name']}"
-        enemies.append(data)
-
-    weathers = [w for w in config.weathers if w != "clear"]
-    weather = rng.choice(weathers) if weathers and rng.random() < 0.4 else "clear"
-    return {"floor": floor, "level": level, "weather": weather, "guardian": guardian, "enemies": enemies}
+def strengthen(monster: Dict, power: float) -> None:
+    """按倍率提升一只精灵的全部属性并回满血"""
+    if power == 1:
+        return
+    monster["stats"] = {k: int(v * power) for k, v in monster["stats"].items()}
+    monster["max_hp"] = monster["current_hp"] = int(monster["max_hp"] * power)
 
 
-def floor_reward(config: "ConfigManager", floor: int) -> Dict:
-    """首次通过某层的奖励（每层只能通过一次）"""
-    reward = {"coins": 100 + 15 * floor, "diamonds": 0, "items": []}
-    if is_guardian(floor):
-        reward["diamonds"] = 30
-        item_id, amount = GUARDIAN_ITEMS[(floor // GUARDIAN_EVERY - 1) % len(GUARDIAN_ITEMS)]
+# ==================== 奖励 ====================
+
+def first_clear_reward(config: "ConfigManager", floor: int) -> Dict:
+    """首次通过某层的额外奖励（首领本身的首通奖励另算）"""
+    reward = {"coins": 50 + 10 * floor, "diamonds": 0, "items": []}
+    later = floor // BOSS_EVERY - len(config.bosses)
+    if is_boss_floor(floor) and later > 0:
+        reward["diamonds"] = 50
+        item_id, amount = LATER_BOSS_ITEMS[(later - 1) % len(LATER_BOSS_ITEMS)]
         if config.get_item("items", item_id):
             reward["items"].append((item_id, amount))
-    elif floor % 5 == 0:
+    elif not is_boss_floor(floor) and floor % 5 == 0:
         reward["diamonds"] = 10
     return reward
 
 
-def daily_supply(config: "ConfigManager", best_floor: int) -> Dict:
-    """每天按历史最高层领取的补给"""
-    dust = min(20, best_floor // 3)
-    return {
-        "coins": min(2000, 20 * best_floor), "diamonds": 0,
-        "items": [("精灵之尘", dust)] if dust and config.get_item("items", "精灵之尘") else [],
-    }
+def roll_event(
+    treasure_rate: float, rare_treasure_rate: float, event_rate: float
+) -> str:
+    """胜利后遇到什么：rare_chest / chest / heal / blessing / trap，或空字符串"""
+    roll = random.random() * 100
+    if roll < rare_treasure_rate:
+        return "rare_chest"
+    if roll < rare_treasure_rate + treasure_rate:
+        return "chest"
+    if roll < rare_treasure_rate + treasure_rate + event_rate:
+        return random.choices(("heal", "blessing", "trap"), (45, 25, 30))[0]
+    return ""
+
+
+def open_chest(config: "ConfigManager", level: int, rare: bool) -> Dict:
+    """宝箱内容，金币随楼层等级提高"""
+    if rare:
+        reward = {"coins": random.randint(200, 400) + 10 * level, "diamonds": random.randint(5, 10), "items": []}
+        loot = [(item_id, 1) for item_id, chance in RARE_LOOT if random.random() < chance]
+    else:
+        reward = {"coins": random.randint(40, 120) + 4 * level, "diamonds": 0, "items": []}
+        loot = [(random.choice(COMMON_LOOT), random.randint(1, 3))] if random.random() < 0.5 else []
+    reward["items"] = [x for x in loot if config.get_item("items", x[0])]
+    return reward

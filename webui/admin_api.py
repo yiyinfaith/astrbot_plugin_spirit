@@ -17,6 +17,7 @@ from typing import Any, Callable, Dict, List, Optional
 
 from astrbot.api import logger
 
+from ..core import tower
 from ..core.monster import MonsterInstance
 
 MAX_SAFE_INT = 10 ** 12
@@ -24,8 +25,7 @@ MAX_SAFE_INT = 10 ** 12
 CONFIG_LABELS = {
     "monsters": "精灵图鉴",
     "skills": "技能库",
-    "regions": "探索区域",
-    "bosses": "区域首领",
+    "bosses": "无尽塔首领",
     "items": "商店与道具",
     "natures": "性格配置",
     "types": "属性克制",
@@ -181,7 +181,7 @@ class SpiritAdminAPI:
             ("players/create", "POST", self.player_create, "新建玩家"),
             ("players/update", "POST", self.player_update, "编辑玩家"),
             ("players/adjust", "POST", self.player_adjust, "快捷调整资源"),
-            ("players/reset-state", "POST", self.player_reset_state, "强制重置探索与战斗状态"),
+            ("players/reset-state", "POST", self.player_reset_state, "强制重置战斗状态"),
             ("players/delete", "POST", self.player_delete, "删除玩家"),
             # 玩家二级资产管理（精灵、道具、首领记录）
             ("players/assets", "GET", self.player_assets, "玩家精灵与背包资产"),
@@ -256,10 +256,6 @@ class SpiritAdminAPI:
             "types": list(cfg.types.values()),
             "natures": list(cfg.natures.values()),
             "weathers": list(cfg.weathers.values()),
-            "regions": [
-                {"id": k, "name": v.get("name", k)}
-                for k, v in cfg.regions.items()
-            ],
             "bosses": [
                 {"id": k, "name": v.get("name", k)}
                 for k, v in cfg.bosses.items()
@@ -294,15 +290,14 @@ class SpiritAdminAPI:
         top_wins = await self.p.db.async_get_leaderboard("wins", 5)
         top_level = await self.p.db.async_get_leaderboard("level", 5)
 
-        exploring_count = sum(1 for x in active_players if x.get("game_state") == "exploring")
-        battling_count = sum(1 for x in active_players if x.get("game_state") == "battling")
+        tower_count = sum(1 for x in active_players if (x.get("game_state_data") or {}).get("tower_floor"))
         cfg = self.p.game_config
 
         return {
             "metrics": {
                 "player_count": total_players,
-                "exploring_count": exploring_count,
-                "battling_count": battling_count,
+                "battling_count": len(active_players),
+                "tower_count": tower_count,
                 "monster_count": total_monsters,
                 "battle_count": total_battles,
                 "total_coins": economy.get("total_coins", 0),
@@ -313,7 +308,6 @@ class SpiritAdminAPI:
             "config_counts": {
                 "monsters": len(cfg.monsters),
                 "skills": len(cfg.skills),
-                "regions": len(cfg.regions),
                 "bosses": len(cfg.bosses),
                 "items": len(cfg.items),
                 "shop_items": sum(1 for v in cfg.items.values() if v.get("shop_available")),
@@ -394,7 +388,7 @@ class SpiritAdminAPI:
                 config_manager=self.p.game_config,
                 trainer_id=uid,
                 trainer_name=name,
-                caught_region="admin",
+                caught_at="admin",
             )
             await self.p.player_manager.add_monster(uid, monster)
             await self.p.player_manager.set_team(uid, [monster.instance_id])
@@ -417,10 +411,10 @@ class SpiritAdminAPI:
             "max_stamina": _int(body.get("max_stamina"), "体力上限", default=player["max_stamina"], minimum=10, maximum=9999),
             "wins": _int(body.get("wins"), "胜场", default=player["wins"], minimum=0),
             "losses": _int(body.get("losses"), "败场", default=player["losses"], minimum=0),
+            "tower_floor": _int(
+                body.get("tower_floor"), "爬塔层数", default=player["tower_floor"], minimum=0, maximum=100000
+            ),
         }
-        region = _text(body.get("current_region"))
-        if region:
-            updates["current_region"] = region
 
         await self.p.player_manager.update_player(uid, updates)
 
@@ -460,7 +454,6 @@ class SpiritAdminAPI:
         return {"message": f"已调整「{player['name']}」的资源"}
 
     async def _force_reset_player_state(self, uid: str) -> None:
-        self.p.world_manager.clear_active_map(uid)
         self.p.battle_handlers.clear_player_battles(uid)
         await self.p.db.async_clear_game_state(uid)
 
@@ -470,7 +463,7 @@ class SpiritAdminAPI:
         if not player:
             raise ApiError(f"玩家 {uid} 不存在", 404)
         await self._force_reset_player_state(uid)
-        return {"message": f"已重置「{player['name']}」的探索与战斗状态为空闲"}
+        return {"message": f"已重置「{player['name']}」的战斗状态为空闲"}
 
     async def player_delete(self, _query: dict, body: dict) -> dict:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
@@ -568,7 +561,7 @@ class SpiritAdminAPI:
             nature_id=nature_id,
             trainer_id=uid,
             trainer_name=player["name"],
-            caught_region="admin",
+            caught_at="admin",
         )
         if nickname:
             monster.set_nickname(nickname)
@@ -693,18 +686,12 @@ class SpiritAdminAPI:
         type_filter = _text(query.get("type_filter"))
         shop_only = _bool(query.get("shop_only"))
 
-        boss_region_map: Dict[str, str] = {}
-        if kind == "bosses":
-            for rid, rdata in self.p.game_config.regions.items():
-                if rdata.get("boss"):
-                    boss_region_map[rdata["boss"]] = rdata.get("name", rid)
-
         items = []
         for item_id, val in raw.items():
             row = dict(val) if isinstance(val, dict) else {"value": val}
             row.setdefault("id", item_id)
             if kind == "bosses":
-                row["_region_name"] = boss_region_map.get(item_id, "")
+                row["_floor"] = tower.boss_floor(self.p.game_config, item_id)
 
             if search:
                 hay = f"{item_id} {row.get('name', '')} {row.get('description', '')}".lower()
@@ -721,6 +708,8 @@ class SpiritAdminAPI:
                 continue
             items.append(row)
 
+        if kind == "bosses":
+            items.sort(key=lambda x: x["_floor"])
         return {"kind": kind, "items": items, "total": len(items)}
 
     def _build_config_entry(self, kind: str, item_id: str, data: dict) -> dict:
@@ -734,7 +723,13 @@ class SpiritAdminAPI:
             evo_lv = _int(data.get("evolution_level"), "进化等级", default=0, minimum=0, maximum=100)
             evolution = {"to": evo_to, "level": max(1, evo_lv)} if evo_to else None
             learnable = _parse_json_field(data.get("learnable_skills"), "升级学习技能", dict, {})
+            wild = {
+                key: _int(data.get(key), label, minimum=low, maximum=high)
+                for key, label, low, high in (("wild_level", "野外出现等级", 1, 100), ("wild_weight", "野外出现权重", 0, 1000))
+                if not _blank(data.get(key))
+            }
             return {
+                **wild,
                 "id": item_id,
                 "name": _text(data.get("name"), "名称", required=True, max_len=40),
                 "description": _text(data.get("description"), "描述", max_len=400),
@@ -760,34 +755,6 @@ class SpiritAdminAPI:
                 "effects": effects,
             }
             return entry
-
-        if kind == "regions":
-            min_lv = _int(data.get("level_min"), "最低等级", default=1, minimum=1, maximum=100)
-            max_lv = _int(data.get("level_max"), "最高等级", default=max(min_lv, 10), minimum=min_lv, maximum=100)
-            unlock_type = _text(data.get("unlock_type"))
-            unlock_requires = None
-            if unlock_type == "level":
-                unlock_requires = {
-                    "type": "level",
-                    "value": _int(data.get("unlock_value"), "解锁等级", default=5, minimum=1, maximum=100),
-                }
-            elif unlock_type == "boss":
-                unlock_boss = _text(data.get("unlock_boss"), "解锁首领", required=True)
-                unlock_requires = {"type": "boss", "id": unlock_boss}
-            wild_monsters = _parse_json_field(data.get("wild_monsters"), "野生精灵列表", list, [])
-            return {
-                "id": item_id,
-                "name": _text(data.get("name"), "区域名称", required=True, max_len=40),
-                "description": _text(data.get("description"), "描述", max_len=400),
-                "level_range": [min_lv, max_lv],
-                "stamina_cost": _int(data.get("stamina_cost"), "体力消耗", default=10, minimum=0, maximum=999),
-                "map_size": _text(data.get("map_size")) or "medium",
-                "unlock_requires": unlock_requires,
-                "wild_monsters": wild_monsters,
-                "events": _str_list(data.get("events")),
-                "weather_pool": _parse_json_field(data.get("weather_pool"), "天气权重", list, []),
-                "boss": _text(data.get("boss")) or None,
-            }
 
         if kind == "bosses":
             base_stats = _parse_json_field(data.get("base_stats"), "基础属性", dict, {})
@@ -975,11 +942,10 @@ class SpiritAdminAPI:
         return {"message": f"全服精灵治疗完成，共恢复 {healed} 只精灵", "healed": healed}
 
     async def ops_clear_states(self, _query: dict, _body: dict) -> dict:
-        maps = self.p.world_manager.clear_all_active_maps()
         battles = self.p.battle_handlers.clear_all_battles()
         db_cleared = await self.p.db.async_clear_all_game_states()
         return {
-            "message": f"已清理 {db_cleared} 条活跃状态（内存地图 {maps} 张、活跃战斗 {battles} 场）",
+            "message": f"已清理 {db_cleared} 条活跃状态（进行中的战斗 {battles} 场）",
             "cleared": db_cleared,
         }
 

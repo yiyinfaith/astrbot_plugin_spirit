@@ -20,14 +20,6 @@ from .message_tracker import (
     MessageType,
     get_message_tracker,
 )
-from .world import (
-    WorldManager,
-    ExplorationMap,
-    ExploreResult,
-    MapCell,
-    CellType,
-    EventType,
-)
 
 __all__ = [
     # 配置
@@ -50,14 +42,6 @@ __all__ = [
     "TurnResult",
     "BattleType",
     "ActionType",
-
-    # 世界
-    "WorldManager",
-    "ExplorationMap",
-    "ExploreResult",
-    "MapCell",
-    "CellType",
-    "EventType",
 
     # 消息追踪
     "MessageTracker",

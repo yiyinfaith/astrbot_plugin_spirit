@@ -36,7 +36,7 @@ SECTION_TITLE_H = 38
 SECTION_GAP = 22
 FOOTER_H = 46
 
-# (分组标题, [(指令, 说明)])；{prefix} 会替换为当前全局指令前缀
+# (分组标题, [(指令, 说明)])
 HELP_SECTIONS: List[Tuple[str, List[Tuple[str, str]]]] = [
     (
         "基础指令",
@@ -44,7 +44,7 @@ HELP_SECTIONS: List[Tuple[str, List[Tuple[str, str]]]] = [
             ("精灵注册", "成为训练师\n并选择初始伙伴"),
             ("精灵状态", "查看等级、货币\n体力、队伍与战绩"),
             ("精灵签到", "每日领取金币\n经验与体力"),
-            ("精灵治疗", "消耗金币恢复\n全部精灵血量与状态"),
+            ("精灵治疗", "恢复全部精灵\n每天前几次免费"),
             ("精灵排行 [类型]", "胜场/等级/金币/钻石\n精灵/爬塔/切磋"),
             ("精灵帮助", "查看本帮助图片"),
         ],
@@ -64,21 +64,12 @@ HELP_SECTIONS: List[Tuple[str, List[Tuple[str, str]]]] = [
         ],
     ),
     (
-        "冒险与探索",
+        "冒险与挑战",
         [
-            ("精灵区域", "查看可探索区域\n体力消耗与解锁条件"),
-            ("精灵探索 [区域名]", "进入迷雾地图探索\n途中再发可重看地图"),
-            ("{prefix}A1 ~ {prefix}H8", "探索中移动到\n相邻的坐标格"),
-            ("精灵地图", "查看当前探索地图"),
-            ("精灵战斗", "消耗体力发起\n一次快速野外战斗"),
-            ("精灵退出", "战斗中退出当前战斗\n探索中结算并离开地图"),
-        ],
-    ),
-    (
-        "挑战玩法",
-        [
-            ("精灵爬塔 [挑战]", "不填看下一层、领补给\n填「挑战」开始战斗"),
+            ("精灵爬塔 [层数]", "不填挑战下一层\n填层数重打已通过的层"),
+            ("精灵战斗", "与等级相近的\n野生精灵战斗"),
             ("精灵切磋 <@玩家>", "与玩家轮流出手对战\n填接受/拒绝回应邀请"),
+            ("精灵退出", "退出当前战斗\n切磋中视为认输"),
         ],
     ),
     (
@@ -118,7 +109,7 @@ def _section_height(count: int) -> int:
     return SECTION_TITLE_H + math.ceil(count / COLS) * (CARD_H + CARD_GAP) + SECTION_GAP
 
 
-def render_help_image(prefix: str = "/") -> Image.Image:
+def render_help_image() -> Image.Image:
     # 字体缺失时直接抛错，由调用方降级为纯文本，避免发出一张全是方块的图
     title_font, section_font, cmd_font, subtitle_font, desc_font = (
         ImageFont.truetype(str(FONT_PATH), size) for size in (34, 22, 17, 15, 14)
@@ -139,7 +130,7 @@ def render_help_image(prefix: str = "/") -> Image.Image:
     draw.text((text_x, HEADER_Y + 22), "精灵对战 · 指令帮助", fill=COLOR_TITLE, font=title_font)
     draw.text(
         (text_x, HEADER_Y + 68),
-        "收服精灵、探索迷雾地图、挑战区域首领｜所有指令统一以「精灵」开头",
+        "收服精灵、挑战无尽塔、与玩家切磋｜所有指令统一以「精灵」开头",
         fill=COLOR_SUBTITLE,
         font=subtitle_font,
     )
@@ -160,7 +151,7 @@ def render_help_image(prefix: str = "/") -> Image.Image:
             )
             cx = (x0 + x1) // 2
             draw.text(
-                (cx, y0 + 16), cmd.replace("{prefix}", prefix), fill=COLOR_CMD, font=cmd_font, anchor="mt"
+                (cx, y0 + 16), cmd, fill=COLOR_CMD, font=cmd_font, anchor="mt"
             )
             for li, line in enumerate(desc.split("\n")):
                 draw.text((cx, y0 + 43 + li * 18), line, fill=COLOR_DESC, font=desc_font, anchor="mt")
@@ -176,9 +167,9 @@ def render_help_image(prefix: str = "/") -> Image.Image:
     return img
 
 
-@lru_cache(maxsize=8)
-def get_help_image_bytes(prefix: str = "/") -> bytes:
-    """帮助图只随指令前缀变化，渲染一次后缓存。"""
+@lru_cache(maxsize=1)
+def get_help_image_bytes() -> bytes:
+    """帮助图内容固定，渲染一次后缓存。"""
     buf = BytesIO()
-    render_help_image(prefix).save(buf, format="PNG", optimize=True)
+    render_help_image().save(buf, format="PNG", optimize=True)
     return buf.getvalue()

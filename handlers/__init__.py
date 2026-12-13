@@ -6,7 +6,6 @@
 from .player_handlers import PlayerHandlers
 from .monster_handlers import MonsterHandlers
 from .battle_handlers import BattleHandlers
-from .explore_handlers import ExploreHandlers
 from .pvp_handlers import PvpHandlers
 from .tower_handlers import TowerHandlers
 
@@ -14,7 +13,6 @@ __all__ = [
     "PlayerHandlers",
     "MonsterHandlers",
     "BattleHandlers",
-    "ExploreHandlers",
     "PvpHandlers",
     "TowerHandlers",
 ]

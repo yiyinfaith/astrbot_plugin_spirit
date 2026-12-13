@@ -13,7 +13,7 @@
         "description": "体力上限",
         "type": "int",
         "default": 100,
-        "hint": "训练师默认最大体力值，用于限制连续探索和快速战斗次数"
+        "hint": "训练师默认最大体力值，用于限制爬塔和野外战斗次数"
       },
       "max_team_size": {
         "description": "出战队伍上限",
@@ -39,6 +39,12 @@
         "default": 5,
         "hint": "在基础费用上，按出战队伍的等级总和每级加收的金币，填 0 表示固定费用"
       },
+      "free_heals": {
+        "description": "每日免费治疗次数",
+        "type": "int",
+        "default": 3,
+        "hint": "每位训练师每天前几次「精灵治疗」不收金币，填 0 表示每次都收费"
+      },
       "battle_stamina_cost": {
         "description": "快速战斗体力消耗",
         "type": "int",
@@ -49,7 +55,7 @@
         "description": "爬塔体力消耗",
         "type": "int",
         "default": 10,
-        "hint": "使用「精灵爬塔 挑战」挑战一层无尽塔消耗的体力"
+        "hint": "使用「精灵爬塔」挑战一层无尽塔消耗的体力，首领层为两倍"
       }
     }
   },
@@ -119,45 +125,27 @@
       }
     }
   },
-  "map_settings": {
-    "description": "探索地图设置",
+  "tower_settings": {
+    "description": "无尽塔设置",
     "type": "object",
     "items": {
-      "default_map_size": {
-        "description": "默认地图尺寸",
-        "type": "string",
-        "default": "medium",
-        "options": [
-          "small",
-          "medium",
-          "large",
-          "huge"
-        ],
-        "hint": "区域未单独指定尺寸时的地图大小：small=4×4，medium=5×5，large=6×6，huge=8×8"
-      },
-      "fog_of_war": {
-        "description": "启用探索迷雾",
-        "type": "bool",
-        "default": true,
-        "hint": "开启后只能看到已探索和相邻格子，关闭则开局全图可见"
-      },
-      "monster_encounter_rate": {
-        "description": "野生精灵占比（%）",
-        "type": "int",
-        "default": 30,
-        "hint": "生成地图时出现普通野生精灵格子的概率（0~100）"
-      },
       "treasure_rate": {
-        "description": "宝箱占比（%）",
+        "description": "宝箱概率（%）",
         "type": "int",
-        "default": 15,
-        "hint": "生成地图时出现宝箱格子的概率（0~100）"
+        "default": 40,
+        "hint": "每次爬塔胜利后发现普通宝箱的概率（0~100）"
       },
-      "rare_encounter_rate": {
-        "description": "稀有遭遇占比（%）",
+      "rare_treasure_rate": {
+        "description": "稀有宝箱概率（%）",
         "type": "int",
-        "default": 5,
-        "hint": "生成地图时出现稀有精灵或稀有宝箱的概率（0~100）"
+        "default": 10,
+        "hint": "每次爬塔胜利后发现稀有宝箱（含钻石）的概率（0~100）"
+      },
+      "event_rate": {
+        "description": "随机事件概率（%）",
+        "type": "int",
+        "default": 20,
+        "hint": "每次爬塔胜利后遇到治愈泉水、力量祝福或陷阱的概率（0~100），与宝箱不会同时出现"
       }
     }
   },
@@ -176,12 +164,6 @@
         "type": "bool",
         "default": false,
         "hint": "战斗中额外展示伤害计算过程，便于数值调优"
-      },
-      "show_hidden_cells": {
-        "description": "透视隐藏格子",
-        "type": "bool",
-        "default": false,
-        "hint": "探索地图直接显示未探索格子的真实内容（测试用）"
       },
       "auto_win": {
         "description": "战斗自动胜利",

@@ -41,6 +41,7 @@ from .status_handler import StatusHandler
 from .weather_system import WeatherSystem
 from .ai_controller import AIController
 from .battle_renderer import BattleRenderer
+from ..tower import strengthen
 
 if TYPE_CHECKING:
     from ..config_manager import ConfigManager
@@ -134,7 +135,9 @@ class BattleSystem:
         player_id: str,
         player_team: List[Dict],
         boss_id: str,
-        weather: str = "clear"
+        weather: str = "clear",
+        level: Optional[int] = None,
+        power: float = 1.0,
     ) -> Optional[BattleState]:
         """
         创建BOSS战斗
@@ -144,6 +147,8 @@ class BattleSystem:
             player_team: 玩家队伍
             boss_id: BOSS ID
             weather: 天气
+            level: 指定等级，不填用首领自身的等级
+            power: 全属性倍率（无尽塔高层使用）
             
         Returns:
             战斗状态，如果BOSS不存在则返回None
@@ -175,7 +180,7 @@ class BattleSystem:
             }
 
         # 创建BOSS精灵实例
-        boss_level = boss_config.get("level", 30)
+        boss_level = level or boss_config.get("level", 30)
         boss_nature = boss_config.get("fixed_nature", "hardy")
 
         boss_monster = MonsterInstance.from_template(
@@ -197,6 +202,7 @@ class BattleSystem:
         hp_mult = stat_multipliers.get("hp", 1.0)
         boss_data["max_hp"] = int(boss_data["max_hp"] * hp_mult)
         boss_data["current_hp"] = boss_data["max_hp"]
+        strengthen(boss_data, power)
 
         # 覆盖技能
         override_skills = boss_config.get("override_skills")
@@ -229,23 +235,6 @@ class BattleSystem:
             boss_config=boss_config,
             weather=forced_weather,
             weather_turns=0,  # BOSS天气永久
-            can_catch=False,
-        )
-
-    def create_tower_battle(
-        self, player_id: str, player_team: List[Dict], enemies: List[Dict], weather: str, title: str
-    ) -> BattleState:
-        """创建无尽塔战斗，player_team 应为满血副本"""
-        prepare_held_items(player_team, self.config)
-        return BattleState(
-            battle_id=str(uuid.uuid4())[:8],
-            battle_type=BattleType.TOWER,
-            player_id=player_id,
-            player_team=player_team,
-            enemy_team=enemies,
-            enemy_is_wild=False,
-            enemy_trainer_name=title,
-            weather=weather,
             can_catch=False,
         )
 
