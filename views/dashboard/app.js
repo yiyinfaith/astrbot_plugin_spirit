@@ -1,9 +1,9 @@
 /**
- * 精灵世界 · AstrBot v4.30 内嵌管理面板
+ * 精灵对战 · AstrBot v4.30 内嵌管理面板
  * 纯原生 ES Module 单页应用，通过 window.AstrBotPluginView 与插件后端通信。
  */
 
-const ASSET_VERSION = '1.0.0.20261213a';
+const ASSET_VERSION = '1.0.0.20261213b';
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const appEl = document.getElementById('app');
 const noticesEl = document.getElementById('notices');
@@ -363,9 +363,9 @@ function renderSidebar() {
   return `
     <aside class="sidebar">
       <div class="brand">
-        <img src="./logo.png?v=${ASSET_VERSION}" alt="精灵世界" />
+        <img src="./logo.png?v=${ASSET_VERSION}" alt="精灵对战" />
         <div>
-          <strong>精灵世界</strong>
+          <strong>精灵对战</strong>
           <span>管理控制台</span>
         </div>
       </div>
@@ -408,7 +408,7 @@ function renderOverview() {
   return `
     <div class="page-head">
       <div>
-        <h2>精灵世界总览</h2>
+        <h2>精灵对战总览</h2>
         <p>实时掌握训练师活跃、精灵资产、经济数据与活跃探索战斗状态。</p>
       </div>
       <div class="page-actions">

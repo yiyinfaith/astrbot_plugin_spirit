@@ -1,6 +1,6 @@
-# 精灵世界（astrbot_plugin_spirit）
+# 精灵对战（astrbot_plugin_spirit）
 
-<img src="https://raw.githubusercontent.com/yiyinfaith/astrbot_plugin_spirit/main/logo.png" width="96" alt="精灵世界 Logo" />
+<img src="https://raw.githubusercontent.com/yiyinfaith/astrbot_plugin_spirit/main/logo.png" width="96" alt="精灵对战 Logo" />
 
 面向 AstrBot v4.30+ 的精灵养成、迷雾地图探索与回合制对战游戏插件。全指令统一采用 **「精灵」** 前缀避免冲突，移除独立 Web 端口与聊天管理员指令，内置与 AstrBot 原生面板风格一致的 **WebUI 管理控制台**。
 
@@ -70,7 +70,7 @@
 
 管理功能已全面内嵌至 AstrBot 原生插件面板，**不再开放独立端口，也不再提供聊天管理员指令**：
 
-- **入口**：AstrBot 管理面板 → 插件管理 → **精灵世界** → **精灵管理**（页面路径 `/plugin-view/astrbot_plugin_spirit/dashboard`）
+- **入口**：AstrBot 管理面板 → 插件管理 → **精灵对战** → **精灵管理**（页面路径 `/plugin-view/astrbot_plugin_spirit/dashboard`）
 - **支持板块**：
   - **总览**：训练师/精灵/战斗/货币指标、配置统计、活跃探索与战斗监控（支持一键脱困）、胜场与等级 Top 5
   - **训练师管理**：搜索/状态筛选/多维排序/分页、新建与编辑训练师、快捷调资源、级联删除，以及二级子页管理 **精灵背包（发放/编辑/上阵下阵/一键治疗/移除）**、**道具背包** 与 **首领通关记录**

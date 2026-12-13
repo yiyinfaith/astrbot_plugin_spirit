@@ -15,6 +15,7 @@ PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 def test_metadata_and_schema_integrity():
     meta_text = (PLUGIN_ROOT / "metadata.yaml").read_text(encoding="utf-8")
     assert "name: astrbot_plugin_spirit" in meta_text
+    assert "display_name: 精灵对战" in meta_text
     assert "category: game" in meta_text
     assert "version: v1.0.0" in meta_text
     assert "name: dashboard" in meta_text

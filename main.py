@@ -1,4 +1,4 @@
-"""精灵世界插件主入口（AstrBot v4.30+ 规范，全指令统一「精灵」前缀、内嵌 WebUI 管理面板）。"""
+"""精灵对战插件主入口（AstrBot v4.30+ 规范，全指令统一「精灵」前缀、内嵌 WebUI 管理面板）。"""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ def _safe_float(
 
 
 class SpiritGamePlugin(Star):
-    """精灵世界主插件"""
+    """精灵对战主插件"""
 
     def __init__(self, context: Context, config: AstrBotConfig | None = None):
         super().__init__(context)
@@ -92,7 +92,7 @@ class SpiritGamePlugin(Star):
         self.admin_api = SpiritAdminAPI(self)
         self._register_web_apis()
 
-        logger.info(f"[{PLUGIN_NAME}] v{PLUGIN_VERSION} 精灵世界插件加载成功！")
+        logger.info(f"[{PLUGIN_NAME}] v{PLUGIN_VERSION} 精灵对战插件加载成功！")
 
     def _register_web_apis(self) -> None:
         route_prefix = f"/{self.plugin_id}/"
@@ -252,7 +252,7 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵帮助", alias={"精灵菜单", "精灵指令"})
     async def cmd_help(self, event: AstrMessageEvent):
-        """显示精灵世界帮助信息"""
+        """显示精灵对战帮助信息"""
         async for result in self._guard(event, self.player_handlers.cmd_help(event)):
             yield result
 
@@ -410,4 +410,4 @@ class SpiritGamePlugin(Star):
             self.world_manager.clear_all_active_maps()
         if hasattr(self, "db"):
             self.db.close()
-        logger.info(f"[{PLUGIN_NAME}] 精灵世界插件已安全卸载")
+        logger.info(f"[{PLUGIN_NAME}] 精灵对战插件已安全卸载")

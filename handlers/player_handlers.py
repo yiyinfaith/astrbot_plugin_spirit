@@ -212,7 +212,7 @@ class PlayerHandlers:
         """
         prefix = self.plugin.game_action_prefix
         help_text = (
-            "🎮 精灵世界 · 指令总览\n"
+            "🎮 精灵对战 · 指令总览\n"
             "━━━━━━━━━━━━\n\n"
             "📌 基础指令\n"
             "精灵注册 - 成为训练师并选择初始伙伴\n"
