@@ -322,6 +322,10 @@ class BattleSystem:
         Returns:
             (先手行动, 后手行动, 先手是否为玩家)
         """
+        # 调试自动胜利模式下玩家始终先手
+        if self.auto_win:
+            return (player_action, enemy_action, True)
+
         # 换精灵永远优先
         if player_action.action_type == ActionType.SWITCH:
             return (player_action, enemy_action, True)
@@ -410,23 +414,24 @@ class BattleSystem:
         attacker_name = attacker.get("nickname") or attacker.get("name", "???")
         defender_name = defender.get("nickname") or defender.get("name", "???")
 
-        # 检查状态是否允许行动
+        # 检查状态是否允许行动（调试自动胜利时玩家免控）
         status = attacker.get("status")
-        if status in ["sleep", "freeze"]:
-            wake_chance = SLEEP_WAKE_CHANCE if status == "sleep" else FREEZE_THAW_CHANCE
-            if random.random() < wake_chance:
-                attacker["status"] = None
-                status_name = "醒来了" if status == "sleep" else "解冻了"
-                result["messages"].append(f"{attacker_name} {status_name}！")
-            else:
-                status_msg = "正在睡觉" if status == "sleep" else "被冻住了"
-                result["messages"].append(f"{attacker_name} {status_msg}，无法行动！")
-                return result
+        if not (is_player and self.auto_win):
+            if status in ["sleep", "freeze"]:
+                wake_chance = SLEEP_WAKE_CHANCE if status == "sleep" else FREEZE_THAW_CHANCE
+                if random.random() < wake_chance:
+                    attacker["status"] = None
+                    status_name = "醒来了" if status == "sleep" else "解冻了"
+                    result["messages"].append(f"{attacker_name} {status_name}！")
+                else:
+                    status_msg = "正在睡觉" if status == "sleep" else "被冻住了"
+                    result["messages"].append(f"{attacker_name} {status_msg}，无法行动！")
+                    return result
 
-        if status == "paralyze":
-            if random.random() < PARALYZE_SKIP_CHANCE:
-                result["messages"].append(f"{attacker_name} 麻痹了，无法行动！")
-                return result
+            if status == "paralyze":
+                if random.random() < PARALYZE_SKIP_CHANCE:
+                    result["messages"].append(f"{attacker_name} 麻痹了，无法行动！")
+                    return result
 
         # 获取技能数据
         skill = self.config.get_item("skills", action.skill_id)
@@ -438,9 +443,9 @@ class BattleSystem:
         skill_name = skill.get("name", action.skill_id)
         result["messages"].append(f"{attacker_name} 使用了 {skill_name}！")
 
-        # 命中判定
+        # 命中判定（调试自动胜利时必中）
         accuracy = skill.get("accuracy", 100)
-        if not self.damage_calculator.check_hit(battle, is_player, accuracy):
+        if not (is_player and self.auto_win) and not self.damage_calculator.check_hit(battle, is_player, accuracy):
             result["messages"].append("但是没有命中！")
             result["is_missed"] = True
             return result
@@ -515,6 +520,12 @@ class BattleSystem:
             battle, attacker, defender, effects, is_player
         )
         result["messages"].extend(effect_messages)
+
+        # 调试自动胜利下若使用的是变化类技能也直接击败敌方
+        if is_player and self.auto_win and defender.get("current_hp", 0) > 0:
+            defender["current_hp"] = 0
+            result["messages"].append(f"{defender_name} 倒下了！")
+            result["target_fainted"] = True
 
         return result
 
