@@ -7,7 +7,7 @@
 from astrbot.api.event import filter, AstrMessageEvent
 from astrbot.api import logger
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Dict, List
 
 from ..core.encyclopedia import Encyclopedia
 
