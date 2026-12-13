@@ -210,7 +210,7 @@ class PlayerHandlers:
         显示帮助
         指令: 精灵帮助
         """
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
         help_text = (
             "🎮 精灵对战 · 指令总览\n"
             "━━━━━━━━━━━━\n\n"
@@ -242,7 +242,7 @@ class PlayerHandlers:
             "精灵出售 <物品> [数量] - 出售背包道具\n"
             "精灵物品 - 查看背包物品\n"
             "精灵使用 <物品> [精灵序号] - 使用药水/糖果/增益等道具\n\n"
-            f"📌 探索与战斗内快捷操作（操作前缀：{prefix}）\n"
+            "📌 探索与战斗内快捷操作（与普通指令共用全局前缀）\n"
             f"探索中：{prefix}A1 移动 | {prefix}地图 | {prefix}离开\n"
             f"战斗中：{prefix}1~4 放技能 | {prefix}捕捉 [球名] | {prefix}用 [物品] | {prefix}换 [序号] | {prefix}逃跑"
         )

@@ -5,6 +5,7 @@
 """
 
 import random
+import re
 from typing import Dict, Optional, TYPE_CHECKING
 
 from astrbot.api import logger
@@ -143,7 +144,7 @@ class BattleHandlers:
 
         user_id = event.get_sender_id()
         umo = event.unified_msg_origin
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
 
         player = await self.pm.get_player(user_id)
         if not player:
@@ -284,7 +285,7 @@ class BattleHandlers:
 
         battle_text = self.battle_system.get_battle_status_text(battle)
         skill_menu = self.battle_system.get_skill_menu_text(battle)
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
 
         battle_type_text = "👹 BOSS战！" if is_boss else "⚔️ 战斗开始！"
 
@@ -304,13 +305,48 @@ class BattleHandlers:
         if message_id is None:
             yield event.plain_result(battle_start_text)
 
+    _FLEE_KEYWORDS = frozenset({"逃跑", "逃", "跑", "run", "flee", "逃走", "离开"})
+    _CATCH_PREFIXES = ("捕捉", "捕", "抓", "catch", "捕获")
+    _SWITCH_COMPACT_RE = re.compile(r"^换\d+$")
+
+    def is_battle_action(self, action: str) -> bool:
+        """判断输入是否属于战斗快捷动作，避免误拦截其他指令或正常聊天"""
+        act = action.strip()
+        if not act:
+            return False
+        low = act.lower()
+        if act in self._FLEE_KEYWORDS or low in self._FLEE_KEYWORDS:
+            return True
+        if act.isdigit() and 1 <= int(act) <= 99:
+            return True
+        if act.startswith(self._CATCH_PREFIXES) or low.startswith("catch"):
+            return True
+        if act == "用" or act.startswith("用 ") or low == "use" or low.startswith("use "):
+            return True
+        if act.startswith("用") and len(act) > 1:
+            cand = act[1:].strip()
+            if cand and (
+                cand in self.config.items
+                or any(cand in v.get("name", "") for v in self.config.items.values())
+            ):
+                return True
+        if (
+            act == "换"
+            or act.startswith("换 ")
+            or low == "switch"
+            or low.startswith("switch ")
+            or self._SWITCH_COMPACT_RE.match(act)
+        ):
+            return True
+        return False
+
     async def handle_battle_action(
         self, event: AstrMessageEvent, user_id: str, action: str, state_data: dict
     ):
-        """处理前缀触发的战斗操作"""
+        """处理战斗快捷操作（复用 AstrBot 全局指令前缀）"""
         _, _, BattleAction, ActionType, _ = self._get_imports()
 
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
         umo = event.unified_msg_origin
 
         battle = self._active_battles.get(f"{umo}:{user_id}")
@@ -494,7 +530,10 @@ class BattleHandlers:
 
         # 换精灵
         elif action.startswith("换") or action.lower().startswith("switch"):
-            parts = action.split()
+            if self._SWITCH_COMPACT_RE.match(action):
+                parts = ["换", action[1:]]
+            else:
+                parts = action.split()
             if len(parts) >= 2:
                 try:
                     switch_idx = int(parts[1]) - 1
@@ -601,7 +640,7 @@ class BattleHandlers:
         MonsterInstance, _, _, _, BattleType = self._get_imports()
 
         self.clear_active_battle(umo, user_id)
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
         from_explore = state_data.get("from_explore", False)
 
         # 同步队伍血量与状态

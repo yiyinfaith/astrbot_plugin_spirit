@@ -24,17 +24,27 @@ class FakeEvent:
         self,
         sender_id: str,
         message_str: str = "",
-        sender_name: str = "测试训练师",
+        sender_name: str = "测试玩家",
         group_id: str = "",
         umo: str = "test:group:1001",
+        is_wake: bool = False,
+        consumed_prefix: str = "",
     ):
         self._sender_id = str(sender_id)
         self.message_str = message_str
         self._sender_name = sender_name
         self._group_id = str(group_id)
         self.unified_msg_origin = umo
+        self.is_wake = is_wake
+        self.is_at_or_wake_command = is_wake
+        self._extras: Dict[str, Any] = {}
+        if consumed_prefix:
+            self._extras["_consumed_wake_prefix"] = consumed_prefix
         self.stopped = False
         self.sent: List[Any] = []
+
+    def get_extra(self, key: str, default: Any = None) -> Any:
+        return self._extras.get(key, default)
 
     def get_sender_id(self) -> str:
         return self._sender_id
@@ -62,8 +72,12 @@ class FakeEvent:
 
 
 class FakeContext:
-    def __init__(self):
+    def __init__(self, wake_prefix: Optional[List[str]] = None):
         self.registered_web_apis: List[tuple] = []
+        self._config = {"wake_prefix": wake_prefix if wake_prefix is not None else ["/"]}
+
+    def get_config(self, umo: Any = None) -> Dict[str, Any]:
+        return dict(self._config)
 
     def register_web_api(self, route: str, view_handler: Callable, methods: List[str], desc: str = ""):
         self.registered_web_apis.append((route, view_handler, list(methods), desc))

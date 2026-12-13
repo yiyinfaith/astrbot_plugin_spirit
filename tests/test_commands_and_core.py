@@ -29,6 +29,7 @@ def test_metadata_and_schema_integrity():
     schema = json.loads((PLUGIN_ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
     assert "web_admin" not in schema
     assert "command_prefix" not in schema
+    assert "game_action_prefix" not in schema["map_settings"]["items"]
     assert set(schema.keys()) == {"game_settings", "daily_reward", "battle_settings", "map_settings", "debug"}
 
     reqs = (PLUGIN_ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
@@ -102,7 +103,6 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
             "catch_rate_multiplier": 1.8,
         },
         "map_settings": {
-            "game_action_prefix": "!",
             "default_map_size": "small",
             "fog_of_war": False,
         },
@@ -121,7 +121,7 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
         assert plugin.world_manager.default_map_size == "small"
         assert plugin.battle_system.catch_rate_multiplier == 1.8
         assert plugin.battle_system.auto_win is True
-        assert plugin.game_action_prefix == "!"
+        assert plugin.get_command_prefix() == "/"
 
         async def scenario():
             await plugin.player_manager.create_player("u1", "小智")
@@ -138,7 +138,7 @@ def test_config_injection_and_sign_in_bounds(tmp_path):
 def test_quick_battle_and_leave_regression(tmp_path):
     plugin, _ = load_plugin(
         tmp_path,
-        {"map_settings": {"game_action_prefix": "。"}, "debug": {"auto_win": True}},
+        {"debug": {"auto_win": True}},
     )
     try:
         async def scenario():
@@ -151,22 +151,36 @@ def test_quick_battle_and_leave_regression(tmp_path):
             await plugin.player_manager.set_team("u2", [m.instance_id])
 
             # 1. 发起快速野外战斗（原版此处必崩溃）
-            ev_start = FakeEvent("u2", "精灵战斗")
+            ev_start = FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")
             out = await run_cmd(plugin.cmd_battle(ev_start))
             assert any("战斗开始" in str(x) for x in out)
             st, _ = await plugin.db.async_get_game_state("u2")
             assert st == "battling"
 
-            # 2. 发送前缀技能指令击败野生精灵（开启 auto_win 必然一击获胜）
-            ev_atk = FakeEvent("u2", "。1")
+            # 2. 战斗中普通未唤醒消息 & 其他指令应自动放行、不被吞掉
+            ev_chat = FakeEvent("u2", "1", is_wake=False)
+            assert await run_cmd(plugin.handle_game_action(ev_chat)) == []
+            assert ev_chat.stopped is False
+
+            ev_other_cmd = FakeEvent("u2", "精灵背包", is_wake=True, consumed_prefix="/")
+            assert await run_cmd(plugin.handle_game_action(ev_other_cmd)) == []
+            assert ev_other_cmd.stopped is False
+
+            ev_ai_chat = FakeEvent("u2", "今天天气怎么样", is_wake=True)
+            assert await run_cmd(plugin.handle_game_action(ev_ai_chat)) == []
+            assert ev_ai_chat.stopped is False
+
+            # 3. 发送全局前缀技能指令（AstrBot 剥离 `/` 后 message_str="1", is_wake=True）击败野生精灵
+            ev_atk = FakeEvent("u2", "1", is_wake=True, consumed_prefix="/")
             out2 = await run_cmd(plugin.handle_game_action(ev_atk))
             assert any("战斗胜利" in str(x) for x in out2)
+            assert ev_atk.stopped is True
             st2, _ = await plugin.db.async_get_game_state("u2")
             assert st2 == ""
 
-            # 3. 再次开战并用「精灵离开」脱困
-            await run_cmd(plugin.cmd_battle(FakeEvent("u2", "精灵战斗")))
-            leave_out = await run_cmd(plugin.cmd_leave(FakeEvent("u2", "精灵离开")))
+            # 4. 再次开战并用「精灵离开」脱困
+            await run_cmd(plugin.cmd_battle(FakeEvent("u2", "精灵战斗", is_wake=True, consumed_prefix="/")))
+            leave_out = await run_cmd(plugin.cmd_leave(FakeEvent("u2", "精灵离开", is_wake=True, consumed_prefix="/")))
             assert any("退出" in str(x) for x in leave_out)
             st3, _ = await plugin.db.async_get_game_state("u2")
             assert st3 == ""
@@ -198,11 +212,24 @@ def test_explore_leave_clears_state_and_shop_full_heal(tmp_path):
             ms = await plugin.player_manager.get_monsters("u3")
             assert ms[0]["current_hp"] == ms[0]["max_hp"]
 
-            # 探索进入与离开状态清理
+            # 探索进入、非动作放行、快捷查看地图与离开状态清理
             exp_out = await run_cmd(plugin.cmd_explore(FakeEvent("u3"), "新手森林"))
             assert any("新手森林" in str(x) for x in exp_out)
             st, _ = await plugin.db.async_get_game_state("u3")
             assert st == "exploring"
+
+            ev_noise = FakeEvent("u3", "修仙签到", is_wake=True, consumed_prefix="/")
+            assert await run_cmd(plugin.handle_game_action(ev_noise)) == []
+            assert ev_noise.stopped is False
+
+            ev_unwaked = FakeEvent("u3", "A1", is_wake=False)
+            assert await run_cmd(plugin.handle_game_action(ev_unwaked)) == []
+            assert ev_unwaked.stopped is False
+
+            ev_map = FakeEvent("u3", "地图", is_wake=True, consumed_prefix="/")
+            map_out = await run_cmd(plugin.handle_game_action(ev_map))
+            assert len(map_out) >= 1
+            assert ev_map.stopped is True
 
             leave_out = await run_cmd(plugin.cmd_leave(FakeEvent("u3")))
             assert len(leave_out) >= 1

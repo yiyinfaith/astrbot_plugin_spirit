@@ -120,16 +120,9 @@
     }
   },
   "map_settings": {
-    "description": "探索地图与操作设置",
+    "description": "探索地图设置",
     "type": "object",
     "items": {
-      "game_action_prefix": {
-        "description": "游戏内操作前缀",
-        "type": "string",
-        "default": "。",
-        "hint": "探索和战斗时的快捷操作前缀，例如设为「。」时发送「。A1」移动、「。1」放技能，避免误触发正常聊天",
-        "obvious_hint": true
-      },
       "default_map_size": {
         "description": "默认地图尺寸",
         "type": "string",

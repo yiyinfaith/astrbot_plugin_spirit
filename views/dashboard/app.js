@@ -3,7 +3,7 @@
  * 纯原生 ES Module 单页应用，通过 window.AstrBotPluginView 与插件后端通信。
  */
 
-const ASSET_VERSION = '1.0.0.20261213b';
+const ASSET_VERSION = '1.0.0.20261213c';
 const bridge = window.AstrBotPluginView || window.AstrBotPluginPage;
 const appEl = document.getElementById('app');
 const noticesEl = document.getElementById('notices');
@@ -29,7 +29,7 @@ const ICONS = {
 const NAV = [
   { group: '核心管理' },
   { id: 'overview', label: '总览', icon: 'dashboard' },
-  { id: 'players', label: '训练师管理', icon: 'users' },
+  { id: 'players', label: '玩家管理', icon: 'users' },
   { group: '数据配置' },
   { id: 'monsters', label: '精灵图鉴', icon: 'spirit' },
   { id: 'skills', label: '技能库', icon: 'skill' },
@@ -409,7 +409,7 @@ function renderOverview() {
     <div class="page-head">
       <div>
         <h2>精灵对战总览</h2>
-        <p>实时掌握训练师活跃、精灵资产、经济数据与活跃探索战斗状态。</p>
+        <p>实时掌握玩家活跃、精灵资产、经济数据与活跃探索战斗状态。</p>
       </div>
       <div class="page-actions">
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
@@ -419,7 +419,7 @@ function renderOverview() {
     <div class="stack">
       <div class="grid metrics">
         <div class="metric">
-          <span>注册训练师</span>
+          <span>注册玩家</span>
           <strong>${fmtNum(m.player_count)}</strong>
           <small>探索中 ${fmtNum(m.exploring_count)} · 战斗中 ${fmtNum(m.battling_count)}</small>
         </div>
@@ -459,7 +459,7 @@ function renderOverview() {
         <div class="metric">
           <span>性格与队伍上限</span>
           <strong>${fmtNum(c.natures)}</strong>
-          <small>队伍上限 ${state.meta?.settings?.max_team_size || 3} 只 · 前缀「${esc(state.meta?.settings?.game_action_prefix || '。')}」</small>
+          <small>队伍上限 ${state.meta?.settings?.max_team_size || 3} 只 · 全局前缀「${esc(state.meta?.settings?.command_prefix || '/')}」</small>
         </div>
       </div>
 
@@ -473,7 +473,7 @@ function renderOverview() {
         </div>
         <div class="table-wrap">
           <table class="table">
-            <thead><tr><th>训练师</th><th class="num">等级</th><th>当前状态</th><th>位置/场景</th><th>更新时间</th><th>操作</th></tr></thead>
+            <thead><tr><th>玩家</th><th class="num">等级</th><th>当前状态</th><th>位置/场景</th><th>更新时间</th><th>操作</th></tr></thead>
             <tbody>${sessionRows}</tbody>
           </table>
         </div>
@@ -515,16 +515,16 @@ function renderPlayers() {
           <button type="button" class="danger-text" data-action="player-delete" data-id="${esc(p.user_id)}" data-name="${esc(p.name)}">删除</button>
         </div>
       </td>
-    </tr>`).join('') || '<tr><td colspan="8" class="empty">未找到匹配的训练师</td></tr>';
+    </tr>`).join('') || '<tr><td colspan="8" class="empty">未找到匹配的玩家</td></tr>';
 
   return `
     <div class="page-head">
       <div>
-        <h2>训练师管理</h2>
-        <p>共 ${fmtNum(d.total)} 位注册训练师，支持编辑数值、调资源及进入二级页管理精灵与背包。</p>
+        <h2>玩家管理</h2>
+        <p>共 ${fmtNum(d.total)} 位注册玩家，支持编辑数值、调资源及进入二级页管理精灵与背包。</p>
       </div>
       <div class="page-actions">
-        <button type="button" class="btn primary" data-action="player-create">${icon('plus')}新建训练师</button>
+        <button type="button" class="btn primary" data-action="player-create">${icon('plus')}新建玩家</button>
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
       </div>
     </div>
@@ -551,7 +551,7 @@ function renderPlayers() {
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>训练师</th><th class="num">等级/经验</th><th class="num">金币/钻石</th><th class="num">体力</th><th class="num">资产</th><th class="num">战绩</th><th>状态</th><th>操作</th></tr></thead>
+          <thead><tr><th>玩家</th><th class="num">等级/经验</th><th class="num">金币/钻石</th><th class="num">体力</th><th class="num">资产</th><th class="num">战绩</th><th>状态</th><th>操作</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -591,7 +591,7 @@ function renderPlayerAssets() {
             <button type="button" class="danger-text" data-action="monster-inst-delete" data-id="${esc(m.instance_id)}" data-name="${esc(m.nickname || m.name)}">移除</button>
           </div>
         </td>
-      </tr>`).join('') || '<tr><td colspan="8" class="empty">该训练师暂无精灵</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="8" class="empty">该玩家暂无精灵</td></tr>';
     body = `
       <div class="toolbar">
         <span class="muted">持有 ${monsters.length} / ${d.max_monster_capacity || 100} 只（队伍上限 ${d.max_team_size || 3} 只）</span>
@@ -619,7 +619,7 @@ function renderPlayerAssets() {
             <button type="button" class="danger-text" data-action="player-item-clear" data-id="${esc(it.item_id)}" data-name="${esc(it.name)}">清空</button>
           </div>
         </td>
-      </tr>`).join('') || '<tr><td colspan="5" class="empty">该训练师道具背包为空</td></tr>';
+      </tr>`).join('') || '<tr><td colspan="5" class="empty">该玩家道具背包为空</td></tr>';
     body = `
       <div class="toolbar">
         <span class="muted">共持有 ${items.length} 种道具</span>
@@ -656,7 +656,7 @@ function renderPlayerAssets() {
   }
 
   return `
-    <button type="button" class="back" data-action="back-players">${icon('back')}返回训练师列表</button>
+    <button type="button" class="back" data-action="back-players">${icon('back')}返回玩家列表</button>
     <div class="page-head">
       <div>
         <h2>${esc(p.name || p.user_id)} 的精灵与背包</h2>
@@ -1047,7 +1047,7 @@ function renderRankings() {
     <div class="page-head">
       <div>
         <h2>全服排行榜</h2>
-        <p>实时展示全服训练师五维度榜单 Top 30。</p>
+        <p>实时展示全服玩家五维度榜单 Top 30。</p>
       </div>
       <div class="page-actions">
         <button type="button" class="btn tonal" data-action="refresh">${icon('refresh')}刷新</button>
@@ -1059,7 +1059,7 @@ function renderRankings() {
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th class="num">排名</th><th>训练师</th><th class="num">等级</th><th class="num">战绩</th><th class="num">金币</th><th class="num">钻石</th><th class="num">精灵数</th></tr></thead>
+          <thead><tr><th class="num">排名</th><th>玩家</th><th class="num">等级</th><th class="num">战绩</th><th class="num">金币</th><th class="num">钻石</th><th class="num">精灵数</th></tr></thead>
           <tbody>${rows}</tbody>
         </table>
       </div>
@@ -1074,7 +1074,7 @@ function renderOps() {
     <div class="page-head">
       <div>
         <h2>全服福利与运维操作</h2>
-        <p>向全体注册训练师发放活动福利，以及热重载、同步默认设定与一键维护。</p>
+        <p>向全体注册玩家发放活动福利，以及热重载、同步默认设定与一键维护。</p>
       </div>
     </div>
 
@@ -1096,7 +1096,7 @@ function renderOps() {
 
         <div class="panel">
           <h3>全服发放道具</h3>
-          <p class="muted small" style="margin-bottom:14px;">向所有已注册训练师的背包统一发放指定道具。</p>
+          <p class="muted small" style="margin-bottom:14px;">向所有已注册玩家的背包统一发放指定道具。</p>
           <form id="broadcast-item-form" class="form-grid">
             <div class="field full">
               <label>选择道具</label>
@@ -1116,7 +1116,7 @@ function renderOps() {
         <div class="panel list-card">
           <h3>日常维护操作</h3>
           <div class="row">
-            <div><h4>全服一键治疗精灵</h4><p>恢复所有训练师精灵的满血状态并清除全部异常状态。</p></div>
+            <div><h4>全服一键治疗精灵</h4><p>恢复所有玩家精灵的满血状态并清除全部异常状态。</p></div>
             <button type="button" class="btn tonal" data-action="ops-heal-all">立即治疗</button>
           </div>
           <div class="row">
@@ -1188,11 +1188,11 @@ function render() {
 function openCreatePlayerDialog() {
   const monsters = state.meta?.monsters || [];
   openDialog({
-    title: '新建训练师',
+    title: '新建玩家',
     bodyHtml: `
       <div class="form-grid">
         <div class="field"><label>用户 ID（QQ/平台 ID）</label><input name="user_id" required /></div>
-        <div class="field"><label>训练师昵称</label><input name="name" required /></div>
+        <div class="field"><label>玩家昵称</label><input name="name" required /></div>
         <div class="field"><label>初始等级</label><input type="number" name="level" value="1" min="1" max="100" /></div>
         <div class="field"><label>初始体力</label><input type="number" name="stamina" value="${state.meta?.settings?.max_stamina || 100}" min="0" /></div>
         <div class="field"><label>初始金币</label><input type="number" name="coins" value="1000" min="0" /></div>
@@ -1226,7 +1226,7 @@ async function openEditPlayerDialog(userId) {
   const d = await get('players/detail', { user_id: userId });
   const p = d.player;
   openDialog({
-    title: `编辑训练师：${p.name}`,
+    title: `编辑玩家：${p.name}`,
     subtitle: `ID: ${p.user_id} · 精灵 ${d.monster_count} 只 · 道具 ${d.item_count} 件`,
     wide: true,
     bodyHtml: `
@@ -1294,7 +1294,7 @@ function openGiveMonsterDialog(userId) {
   const monsters = state.meta?.monsters || [];
   const natures = state.meta?.natures || [];
   openDialog({
-    title: '发放精灵给训练师',
+    title: '发放精灵给玩家',
     bodyHtml: `
       <div class="form-grid">
         <div class="field full">
@@ -1367,7 +1367,7 @@ function openEditMonsterInstDialog(userId, inst) {
 function openGivePlayerItemDialog(userId) {
   const items = state.meta?.items || [];
   openDialog({
-    title: '发放道具给训练师',
+    title: '发放道具给玩家',
     bodyHtml: `
       <div class="form-grid">
         <div class="field full">
@@ -1734,7 +1734,7 @@ function bindPageEvents() {
       };
       confirmAction({
         title: '确认全服资源变动',
-        message: `将对全体训练师应用：金币 ${payload.coins}、钻石 ${payload.diamonds}、经验 ${payload.exp}、体力 ${payload.stamina}。确定执行？`,
+        message: `将对全体玩家应用：金币 ${payload.coins}、钻石 ${payload.diamonds}、经验 ${payload.exp}、体力 ${payload.stamina}。确定执行？`,
         onConfirm: async () => {
           const r = await post('broadcast/currency', payload);
           notify(r.message);
@@ -1754,7 +1754,7 @@ function bindPageEvents() {
       const amount = Number(fd.get('amount') || 1);
       confirmAction({
         title: '确认全服发放道具',
-        message: `将向全体训练师每人发放「${itemId}」×${amount}，确定执行？`,
+        message: `将向全体玩家每人发放「${itemId}」×${amount}，确定执行？`,
         onConfirm: async () => {
           const r = await post('broadcast/item', { item_id: itemId, amount });
           notify(r.message);
@@ -1847,7 +1847,7 @@ async function handleAction(action, ds) {
         return;
       case 'player-reset-state':
         confirmAction({
-          title: '重置训练师状态',
+          title: '重置玩家状态',
           message: `确定强制解除「${ds.name}」的探索或战斗状态并恢复为空闲吗？`,
           onConfirm: async () => {
             const r = await post('players/reset-state', { user_id: ds.id });
@@ -1858,8 +1858,8 @@ async function handleAction(action, ds) {
         return;
       case 'player-delete':
         confirmAction({
-          title: '删除训练师',
-          message: `确定彻底删除训练师「${ds.name}」(${ds.id}) 及其全部精灵、道具和首领记录吗？此操作不可撤销！`,
+          title: '删除玩家',
+          message: `确定彻底删除玩家「${ds.name}」(${ds.id}) 及其全部精灵、道具和首领记录吗？此操作不可撤销！`,
           confirmLabel: '彻底删除',
           onConfirm: async () => {
             const r = await post('players/delete', { user_id: ds.id });
@@ -1885,7 +1885,7 @@ async function handleAction(action, ds) {
       case 'monster-inst-delete':
         confirmAction({
           title: '移除精灵',
-          message: `确定将精灵「${ds.name}」从该训练师背包中移除吗？`,
+          message: `确定将精灵「${ds.name}」从该玩家背包中移除吗？`,
           confirmLabel: '确认移除',
           onConfirm: async () => {
             const r = await post('players/monsters/delete', {
@@ -1906,7 +1906,7 @@ async function handleAction(action, ds) {
       case 'player-item-clear':
         confirmAction({
           title: '清空道具',
-          message: `确定清空该训练师的道具「${ds.name}」吗？`,
+          message: `确定清空该玩家的道具「${ds.name}」吗？`,
           onConfirm: async () => {
             const r = await post('players/items/set', {
               user_id: state.subview.userId,
@@ -1922,7 +1922,7 @@ async function handleAction(action, ds) {
       case 'boss-record-delete':
         confirmAction({
           title: '清除首领通关记录',
-          message: `确定清除该训练师击败首领「${ds.boss}」的通关记录吗？`,
+          message: `确定清除该玩家击败首领「${ds.boss}」的通关记录吗？`,
           onConfirm: async () => {
             const r = await post('players/boss-records/delete', {
               user_id: state.subview.userId,
@@ -1963,7 +1963,7 @@ async function handleAction(action, ds) {
       case 'ops-heal-all':
         confirmAction({
           title: '全服治疗所有精灵',
-          message: '将恢复全服所有训练师全部精灵的 HP 并解除异常状态，确定执行？',
+          message: '将恢复全服所有玩家全部精灵的 HP 并解除异常状态，确定执行？',
           onConfirm: async () => {
             const r = await post('ops/heal-all');
             notify(r.message);
@@ -1973,7 +1973,7 @@ async function handleAction(action, ds) {
       case 'ops-clear-states':
         confirmAction({
           title: '清空全部活跃状态',
-          message: '将强制结束所有训练师当前的探索地图与活跃战斗状态，确定执行？',
+          message: '将强制结束所有玩家当前的探索地图与活跃战斗状态，确定执行？',
           onConfirm: async () => {
             const r = await post('ops/clear-states');
             notify(r.message);

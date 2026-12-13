@@ -175,21 +175,21 @@ class SpiritAdminAPI:
         return [
             ("meta", "GET", self.meta, "面板元数据"),
             ("overview", "GET", self.overview, "系统总览"),
-            # 训练师管理
-            ("players", "GET", self.players_list, "训练师列表"),
-            ("players/detail", "GET", self.player_detail, "训练师详情"),
-            ("players/create", "POST", self.player_create, "新建训练师"),
-            ("players/update", "POST", self.player_update, "编辑训练师"),
+            # 玩家管理
+            ("players", "GET", self.players_list, "玩家列表"),
+            ("players/detail", "GET", self.player_detail, "玩家详情"),
+            ("players/create", "POST", self.player_create, "新建玩家"),
+            ("players/update", "POST", self.player_update, "编辑玩家"),
             ("players/adjust", "POST", self.player_adjust, "快捷调整资源"),
             ("players/reset-state", "POST", self.player_reset_state, "强制重置探索与战斗状态"),
-            ("players/delete", "POST", self.player_delete, "删除训练师"),
-            # 训练师二级资产管理（精灵、道具、首领记录）
-            ("players/assets", "GET", self.player_assets, "训练师精灵与背包资产"),
+            ("players/delete", "POST", self.player_delete, "删除玩家"),
+            # 玩家二级资产管理（精灵、道具、首领记录）
+            ("players/assets", "GET", self.player_assets, "玩家精灵与背包资产"),
             ("players/monsters/give", "POST", self.player_monster_give, "发放精灵"),
             ("players/monsters/update", "POST", self.player_monster_update, "编辑精灵实例"),
-            ("players/monsters/heal", "POST", self.player_monsters_heal, "治疗该训练师全部精灵"),
+            ("players/monsters/heal", "POST", self.player_monsters_heal, "治疗该玩家全部精灵"),
             ("players/monsters/delete", "POST", self.player_monster_delete, "移除精灵实例"),
-            ("players/items/set", "POST", self.player_item_set, "调整训练师道具"),
+            ("players/items/set", "POST", self.player_item_set, "调整玩家道具"),
             ("players/boss-records/delete", "POST", self.player_boss_record_delete, "清除首领通关记录"),
             # 游戏静态配置全 CRUD（热生效）
             ("config/list", "GET", self.config_list, "查询游戏配置列表"),
@@ -348,7 +348,7 @@ class SpiritAdminAPI:
         uid = _text(query.get("user_id"), "用户 ID", required=True)
         player = await self.p.player_manager.get_player(uid, auto_recover_stamina=False)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
         monsters = await self.p.player_manager.get_monsters(uid)
         inventory = await self.p.player_manager.get_inventory(uid)
         boss_records = await self.p.db.async_get_player_boss_records(uid)
@@ -365,7 +365,7 @@ class SpiritAdminAPI:
         uid = _text(body.get("user_id"), "用户 ID", required=True, max_len=64)
         if await self.p.db.async_player_exists(uid):
             raise ApiError(f"用户 ID「{uid}」已存在")
-        name = _text(body.get("name"), "训练师昵称", required=True, max_len=32)
+        name = _text(body.get("name"), "玩家昵称", required=True, max_len=32)
         coins = _int(body.get("coins"), "初始金币", default=1000, minimum=0)
         diamonds = _int(body.get("diamonds"), "初始钻石", default=0, minimum=0)
         level = _int(body.get("level"), "初始等级", default=1, minimum=1, maximum=100)
@@ -399,13 +399,13 @@ class SpiritAdminAPI:
             await self.p.player_manager.add_monster(uid, monster)
             await self.p.player_manager.set_team(uid, [monster.instance_id])
 
-        return {"message": f"已创建训练师「{name}」({uid})"}
+        return {"message": f"已创建玩家「{name}」({uid})"}
 
     async def player_update(self, _query: dict, body: dict) -> dict:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
 
         updates: Dict[str, Any] = {
             "name": _text(body.get("name"), "昵称", required=True, max_len=32),
@@ -427,13 +427,13 @@ class SpiritAdminAPI:
         if _bool(body.get("reset_state")):
             await self._force_reset_player_state(uid)
 
-        return {"message": f"已更新训练师「{updates['name']}」的数据"}
+        return {"message": f"已更新玩家「{updates['name']}」的数据"}
 
     async def player_adjust(self, _query: dict, body: dict) -> dict:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
 
         coins_delta = _int(body.get("coins_delta"), "金币变动", default=0)
         diamonds_delta = _int(body.get("diamonds_delta"), "钻石变动", default=0)
@@ -468,7 +468,7 @@ class SpiritAdminAPI:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
         await self._force_reset_player_state(uid)
         return {"message": f"已重置「{player['name']}」的探索与战斗状态为空闲"}
 
@@ -476,10 +476,10 @@ class SpiritAdminAPI:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
         await self._force_reset_player_state(uid)
         await self.p.db.async_delete_player_cascade(uid)
-        return {"message": f"已彻底删除训练师「{player['name']}」及其所有精灵与资产"}
+        return {"message": f"已彻底删除玩家「{player['name']}」及其所有精灵与资产"}
 
     # ==================== Player Assets Subview ====================
 
@@ -487,7 +487,7 @@ class SpiritAdminAPI:
         uid = _text(query.get("user_id"), "用户 ID", required=True)
         player = await self.p.player_manager.get_player(uid, auto_recover_stamina=False)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
 
         monsters = await self.p.player_manager.get_monsters(uid)
         inventory = await self.p.player_manager.get_inventory(uid)
@@ -548,7 +548,7 @@ class SpiritAdminAPI:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
 
         template_id = _text(body.get("template_id"), "精灵模板", required=True)
         template = self.p.game_config.get_item("monsters", template_id)
@@ -575,7 +575,7 @@ class SpiritAdminAPI:
 
         ok = await self.p.player_manager.add_monster(uid, monster)
         if not ok:
-            raise ApiError("该训练师的精灵背包已满")
+            raise ApiError("该玩家的精灵背包已满")
 
         if _bool(body.get("add_to_team")):
             await self.p.player_manager.add_to_team(uid, monster.instance_id)
@@ -627,7 +627,7 @@ class SpiritAdminAPI:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         player = await self.p.db.async_get_player(uid)
         if not player:
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
         healed = await self.p.player_manager.heal_all_monsters(uid)
         return {"message": f"已为「{player['name']}」治疗 {healed} 只精灵"}
 
@@ -649,7 +649,7 @@ class SpiritAdminAPI:
     async def player_item_set(self, _query: dict, body: dict) -> dict:
         uid = _text(body.get("user_id"), "用户 ID", required=True)
         if not await self.p.db.async_player_exists(uid):
-            raise ApiError(f"训练师 {uid} 不存在", 404)
+            raise ApiError(f"玩家 {uid} 不存在", 404)
         item_id = _text(body.get("item_id"), "道具", required=True)
         if item_id not in self.p.game_config.items:
             raise ApiError(f"道具「{item_id}」不在图鉴配置中")
@@ -956,7 +956,7 @@ class SpiritAdminAPI:
         affected = await self.p.db.async_broadcast_currency(
             coins=coins, diamonds=diamonds, exp=exp, stamina=stamina
         )
-        return {"message": f"已对全服 {affected} 位训练师应用资源变动", "affected": affected}
+        return {"message": f"已对全服 {affected} 位玩家应用资源变动", "affected": affected}
 
     async def broadcast_item(self, _query: dict, body: dict) -> dict:
         item_id = _text(body.get("item_id"), "道具", required=True)
@@ -965,7 +965,7 @@ class SpiritAdminAPI:
         amount = _int(body.get("amount"), "数量", default=1, minimum=1, maximum=99999)
         affected = await self.p.db.async_broadcast_item(item_id, amount)
         item_name = self.p.game_config.items[item_id].get("name", item_id)
-        return {"message": f"已向全服 {affected} 位训练师发放「{item_name}」×{amount}", "affected": affected}
+        return {"message": f"已向全服 {affected} 位玩家发放「{item_name}」×{amount}", "affected": affected}
 
     async def ops_heal_all(self, _query: dict, _body: dict) -> dict:
         healed = await self.p.db.async_heal_all_monsters_global()

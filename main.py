@@ -134,17 +134,13 @@ class SpiritGamePlugin(Star):
         self.coin_multiplier = _safe_float(battle_settings.get("coin_multiplier"), 1.0, 0.1, 100.0)
         self.catch_rate_multiplier = _safe_float(battle_settings.get("catch_rate_multiplier"), 1.0, 0.1, 20.0)
 
-        # 探索地图与操作设置
+        # 探索地图设置
         map_settings = cfg.get("map_settings") if isinstance(cfg.get("map_settings"), dict) else {}
         self.default_map_size = str(map_settings.get("default_map_size") or "medium")
         self.fog_of_war = bool(map_settings.get("fog_of_war", True))
         self.monster_encounter_rate = _safe_int(map_settings.get("monster_encounter_rate"), 30, 0, 100)
         self.treasure_rate = _safe_int(map_settings.get("treasure_rate"), 15, 0, 100)
         self.rare_encounter_rate = _safe_int(map_settings.get("rare_encounter_rate"), 5, 0, 100)
-        raw_prefix = map_settings.get("game_action_prefix")
-        if raw_prefix is None:
-            raw_prefix = cfg.get("game_action_prefix", "。")
-        self.game_action_prefix = str(raw_prefix)
 
         # 调试设置
         debug = cfg.get("debug") if isinstance(cfg.get("debug"), dict) else {}
@@ -176,6 +172,46 @@ class SpiritGamePlugin(Star):
         if self.debug_mode:
             logger.info(f"[{PLUGIN_NAME}] 调试模式已启用")
 
+    def _get_wake_prefixes(self, event: AstrMessageEvent | None = None) -> list[str]:
+        """读取 AstrBot 全局唤醒前缀列表（如 ['/']）"""
+        cfg = None
+        get_cfg = getattr(self.context, "get_config", None)
+        if callable(get_cfg):
+            try:
+                umo = getattr(event, "unified_msg_origin", None) if event is not None else None
+                cfg = get_cfg(umo=umo) if umo else get_cfg()
+            except TypeError:
+                try:
+                    cfg = get_cfg()
+                except Exception:
+                    cfg = None
+            except Exception:
+                cfg = None
+        raw = cfg.get("wake_prefix") if isinstance(cfg, dict) else None
+        if isinstance(raw, list):
+            prefixes = [str(p) for p in raw if str(p)]
+            if prefixes:
+                return prefixes
+        elif isinstance(raw, str) and raw:
+            return [raw]
+        return ["/"]
+
+    def get_command_prefix(self, event: AstrMessageEvent | None = None) -> str:
+        """获取当前用于展示的全局指令前缀（优先取本次事件触发的唤醒前缀）"""
+        if event is not None:
+            get_extra = getattr(event, "get_extra", None)
+            if callable(get_extra):
+                consumed = get_extra("_consumed_wake_prefix")
+                if consumed:
+                    return str(consumed)
+        prefixes = self._get_wake_prefixes(event)
+        return prefixes[0] if prefixes else "/"
+
+    @property
+    def game_action_prefix(self) -> str:
+        """兼容属性：返回 AstrBot 当前全局指令前缀"""
+        return self.get_command_prefix()
+
     def get_settings_dict(self) -> dict[str, Any]:
         """返回当前生效的运行时设置摘要（供管理面板展示）"""
         return {
@@ -191,7 +227,7 @@ class SpiritGamePlugin(Star):
             "catch_rate_multiplier": self.catch_rate_multiplier,
             "default_map_size": self.default_map_size,
             "fog_of_war": self.fog_of_war,
-            "game_action_prefix": self.game_action_prefix,
+            "command_prefix": self.get_command_prefix(),
             "debug_mode": self.debug_mode,
         }
 
@@ -207,22 +243,42 @@ class SpiritGamePlugin(Star):
             logger.error(f"[{PLUGIN_NAME}] 指令执行异常: {exc}", exc_info=True)
             yield event.plain_result("❌ 指令执行出错了，请检查参数或稍后重试")
 
-    # ==================== 前缀消息处理器（探索/战斗内快捷操作） ====================
+    # ==================== 探索/战斗内快捷操作（复用 AstrBot 全局指令前缀） ====================
 
     @filter.event_message_type(EventMessageType.ALL, priority=1)
     async def handle_game_action(self, event: AstrMessageEvent):
-        """处理带操作前缀的探索/战斗快捷操作消息"""
-        prefix = self.game_action_prefix
+        """
+        处理探索/战斗内的快捷操作消息（直接复用 AstrBot 全局指令唤醒机制）。
+        仅精确匹配当前状态的合法动作词，非动作词一律放行，不干扰其他指令或正常聊天。
+        """
         msg = event.message_str.strip()
         if not msg:
             return
 
-        if prefix:
-            if not msg.startswith(prefix):
+        is_wake = bool(
+            getattr(event, "is_at_or_wake_command", False)
+            or getattr(event, "is_wake", False)
+        )
+
+        # AstrBot WakingCheckStage 会先将全局 wake_prefix 剥离并置 is_at_or_wake_command=True；
+        # 若事件尚未剥离前缀（如测试或特定适配器），按全局前缀列表兼容匹配并剥离。
+        action = msg
+        prefixes = self._get_wake_prefixes(event)
+        matched_prefix = ""
+        for p in prefixes:
+            if p and msg.startswith(p):
+                matched_prefix = p
+                break
+
+        if not is_wake:
+            if not matched_prefix:
                 return
-            action = msg[len(prefix):].strip()
-        else:
-            action = msg
+            action = msg[len(matched_prefix):].strip()
+        elif matched_prefix:
+            get_extra = getattr(event, "get_extra", None)
+            consumed = get_extra("_consumed_wake_prefix") if callable(get_extra) else None
+            if not consumed:
+                action = msg[len(matched_prefix):].strip()
 
         if not action:
             return
@@ -236,12 +292,16 @@ class SpiritGamePlugin(Star):
             return
 
         if state == "exploring":
+            if not self.explore_handlers.is_explore_action(user_id, action):
+                return
             async for result in self._guard(
                 event, self.explore_handlers.handle_explore_action(event, user_id, action, state_data)
             ):
                 yield result
             event.stop_event()
         elif state == "battling":
+            if not self.battle_handlers.is_battle_action(action):
+                return
             async for result in self._guard(
                 event, self.battle_handlers.handle_battle_action(event, user_id, action, state_data)
             ):

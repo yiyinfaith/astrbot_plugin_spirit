@@ -11,6 +11,7 @@ from ..core.message_tracker import get_message_tracker, MessageType
 # from astrbot.core.utils.session_waiter import session_waiter, SessionController
 
 from typing import TYPE_CHECKING, Optional
+import re
 
 
 if TYPE_CHECKING:
@@ -35,7 +36,7 @@ class ExploreHandlers:
         from ..core import CellType, EventType
         return CellType, EventType
 
-    async def _render_map_image(self, exp_map, region_name: str = "") -> Optional[bytes]:
+    async def _render_map_image(self, exp_map, region_name: str = "", event: AstrMessageEvent = None) -> Optional[bytes]:
         """
         渲染地图为图片
         
@@ -61,8 +62,8 @@ class ExploreHandlers:
             
             # 异步渲染地图图片
             renderer = get_map_renderer()
-            # 获取动作前缀用于帮助提示
-            action_prefix = self.plugin.game_action_prefix
+            # 获取全局指令前缀用于帮助提示
+            action_prefix = self.plugin.get_command_prefix(event)
             
             image_bytes = await renderer.render_map_async(
                 exp_map, 
@@ -202,7 +203,7 @@ class ExploreHandlers:
             yield event.plain_result(extra_text)
         
         # 尝试渲染图片
-        image_bytes = await self._render_map_image(exp_map, region_name=region_name)
+        image_bytes = await self._render_map_image(exp_map, region_name=region_name, event=event)
         
         if image_bytes:
             # 成功渲染，发送图片并追踪
@@ -292,7 +293,7 @@ class ExploreHandlers:
 
         # 检查是否有活跃地图
         active_map = self.wm.get_active_map(user_id)
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
 
         if active_map and not region_name:
             # 显示当前地图（图片）
@@ -384,9 +385,24 @@ class ExploreHandlers:
             "region_name": region_display_name
         })
 
+    _EXPLORE_KEYWORDS = frozenset({"离开", "退出", "结束", "exit", "quit", "地图", "map", "查看"})
+    _COORD_PATTERN = re.compile(r"^[A-Za-z]\d{1,2}$")
+
+    def is_explore_action(self, user_id: str, action: str) -> bool:
+        """判断输入是否属于探索快捷动作，避免误拦截其他指令或正常聊天"""
+        act = action.strip()
+        if not act:
+            return False
+        if act in self._EXPLORE_KEYWORDS or act.lower() in self._EXPLORE_KEYWORDS:
+            return True
+        exp_map = self.wm.get_active_map(user_id)
+        if exp_map is not None:
+            return self.wm.parse_coordinate(act, exp_map) is not None
+        return bool(self._COORD_PATTERN.match(act))
+
     async def handle_explore_action(self, event: AstrMessageEvent, user_id: str, action: str, state_data: dict):
         """
-        处理前缀触发的探索操作
+        处理探索快捷操作（复用 AstrBot 全局指令前缀）
         
         Args:
             event: 消息事件
@@ -395,7 +411,7 @@ class ExploreHandlers:
             state_data: 游戏状态数据
         """
         CellType, EventType = self._get_imports()
-        prefix = self.plugin.game_action_prefix
+        prefix = self.plugin.get_command_prefix(event)
         
         # 获取活跃地图
         exp_map = self.wm.get_active_map(user_id)
