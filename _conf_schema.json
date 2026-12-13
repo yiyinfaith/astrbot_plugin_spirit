@@ -1,0 +1,201 @@
+{
+  "game_settings": {
+    "description": "基础玩法设置",
+    "type": "object",
+    "items": {
+      "stamina_recovery_minutes": {
+        "description": "体力恢复间隔（分钟）",
+        "type": "int",
+        "default": 5,
+        "hint": "每隔几分钟自动恢复 1 点体力，填 5 表示每 5 分钟回 1 点"
+      },
+      "max_stamina": {
+        "description": "体力上限",
+        "type": "int",
+        "default": 100,
+        "hint": "训练师默认最大体力值，用于限制连续探索和快速战斗次数"
+      },
+      "max_team_size": {
+        "description": "出战队伍上限",
+        "type": "int",
+        "default": 3,
+        "hint": "战斗时最多可同时上阵的精灵数量，建议 3~6 只"
+      },
+      "max_monster_capacity": {
+        "description": "精灵背包上限",
+        "type": "int",
+        "default": 100,
+        "hint": "每位训练师最多可持有的精灵总数"
+      },
+      "heal_cost": {
+        "description": "治疗费用（金币）",
+        "type": "int",
+        "default": 100,
+        "hint": "使用「精灵治疗」恢复全部精灵血量与异常状态所需金币"
+      },
+      "battle_stamina_cost": {
+        "description": "快速战斗体力消耗",
+        "type": "int",
+        "default": 5,
+        "hint": "使用「精灵战斗」发起一次快速野外战斗消耗的体力"
+      }
+    }
+  },
+  "daily_reward": {
+    "description": "每日签到奖励",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "启用每日签到",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后玩家无法使用「精灵签到」领取每日补给"
+      },
+      "coins_min": {
+        "description": "签到最少金币",
+        "type": "int",
+        "default": 100,
+        "hint": "每日签到随机金币奖励的下限"
+      },
+      "coins_max": {
+        "description": "签到最多金币",
+        "type": "int",
+        "default": 300,
+        "hint": "每日签到随机金币奖励的上限，小于下限时按下限计算"
+      },
+      "exp_min": {
+        "description": "签到最少经验",
+        "type": "int",
+        "default": 20,
+        "hint": "每日签到随机训练师经验的下限"
+      },
+      "exp_max": {
+        "description": "签到最多经验",
+        "type": "int",
+        "default": 50,
+        "hint": "每日签到随机训练师经验的上限，小于下限时按下限计算"
+      },
+      "stamina_reward": {
+        "description": "签到体力奖励",
+        "type": "int",
+        "default": 30,
+        "hint": "每日签到额外恢复的体力点数（不超过体力上限）"
+      }
+    }
+  },
+  "battle_settings": {
+    "description": "战斗与成长倍率",
+    "type": "object",
+    "items": {
+      "battle_timeout": {
+        "description": "战斗超时时间（秒）",
+        "type": "int",
+        "default": 180,
+        "hint": "战斗过程中超过该时间无操作将自动结束战斗状态"
+      },
+      "explore_timeout": {
+        "description": "探索超时时间（秒）",
+        "type": "int",
+        "default": 300,
+        "hint": "区域探索超过该时间无操作将自动结算并离开地图"
+      },
+      "exp_multiplier": {
+        "description": "战斗经验倍率",
+        "type": "float",
+        "default": 1.0,
+        "hint": "放大或缩小战斗胜利获得的经验，1.0 为默认，2.0 为双倍"
+      },
+      "coin_multiplier": {
+        "description": "战斗金币倍率",
+        "type": "float",
+        "default": 1.0,
+        "hint": "放大或缩小战斗胜利获得的金币，1.0 为默认"
+      },
+      "catch_rate_multiplier": {
+        "description": "捕捉率倍率",
+        "type": "float",
+        "default": 1.0,
+        "hint": "放大或缩小捕捉野生精灵的成功率，1.0 为标准"
+      }
+    }
+  },
+  "map_settings": {
+    "description": "探索地图与操作设置",
+    "type": "object",
+    "items": {
+      "game_action_prefix": {
+        "description": "游戏内操作前缀",
+        "type": "string",
+        "default": "。",
+        "hint": "探索和战斗时的快捷操作前缀，例如设为「。」时发送「。A1」移动、「。1」放技能，避免误触发正常聊天",
+        "obvious_hint": true
+      },
+      "default_map_size": {
+        "description": "默认地图尺寸",
+        "type": "string",
+        "default": "medium",
+        "options": [
+          "small",
+          "medium",
+          "large",
+          "huge"
+        ],
+        "hint": "区域未单独指定尺寸时的地图大小：small=4×4，medium=5×5，large=6×6，huge=8×8"
+      },
+      "fog_of_war": {
+        "description": "启用探索迷雾",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后只能看到已探索和相邻格子，关闭则开局全图可见"
+      },
+      "monster_encounter_rate": {
+        "description": "野生精灵占比（%）",
+        "type": "int",
+        "default": 30,
+        "hint": "生成地图时出现普通野生精灵格子的概率（0~100）"
+      },
+      "treasure_rate": {
+        "description": "宝箱占比（%）",
+        "type": "int",
+        "default": 15,
+        "hint": "生成地图时出现宝箱格子的概率（0~100）"
+      },
+      "rare_encounter_rate": {
+        "description": "稀有遭遇占比（%）",
+        "type": "int",
+        "default": 5,
+        "hint": "生成地图时出现稀有精灵或稀有宝箱的概率（0~100）"
+      }
+    }
+  },
+  "debug": {
+    "description": "调试设置",
+    "type": "object",
+    "items": {
+      "enabled": {
+        "description": "调试模式",
+        "type": "bool",
+        "default": false,
+        "hint": "开启后在日志中输出更多调试信息"
+      },
+      "show_damage_details": {
+        "description": "显示伤害详情",
+        "type": "bool",
+        "default": false,
+        "hint": "战斗中额外展示伤害计算过程，便于数值调优"
+      },
+      "show_hidden_cells": {
+        "description": "透视隐藏格子",
+        "type": "bool",
+        "default": false,
+        "hint": "探索地图直接显示未探索格子的真实内容（测试用）"
+      },
+      "auto_win": {
+        "description": "战斗自动胜利",
+        "type": "bool",
+        "default": false,
+        "hint": "攻击后直接秒杀敌方精灵（仅限测试，线上请保持关闭）"
+      }
+    }
+  }
+}

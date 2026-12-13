@@ -1,0 +1,22 @@
+name: astrbot_plugin_spirit
+display_name: 精灵世界
+desc: 精灵养成、迷雾地图探索与回合制对战玩法：收服培养精灵、进化配队、挑战区域首领与商店养成，管理功能内嵌在 AstrBot 面板中。
+short_desc: 精灵养成、迷雾探索与回合制对战玩法，管理功能内嵌 AstrBot 面板。
+version: v1.0.0
+author: "一吟Faith"
+logo: logo.png
+category: game
+repo: https://github.com/yiyinfaith/astrbot_plugin_spirit
+astrbot_version: ">=4.30.0,<5"
+views:
+  - name: dashboard
+    target: plugin_page
+    title: 精灵管理
+support_platforms:
+  - aiocqhttp
+  - telegram
+  - discord
+  - lark
+  - dingtalk
+help: |
+  发送「精灵帮助」查看全部精灵世界指令；管理功能在 AstrBot 面板的插件详情页「精灵管理」中。

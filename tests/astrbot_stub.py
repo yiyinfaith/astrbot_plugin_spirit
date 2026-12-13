@@ -1,0 +1,206 @@
+"""最小 AstrBot 测试桩：脱离完整 AstrBot 进程运行精灵世界插件单元测试。"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import sys
+import types
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
+
+
+class FakeImage:
+    def __init__(self, data: bytes):
+        self.data = data
+
+    @classmethod
+    def fromBytes(cls, data: bytes) -> "FakeImage":
+        return cls(data)
+
+
+class FakeEvent:
+    def __init__(
+        self,
+        sender_id: str,
+        message_str: str = "",
+        sender_name: str = "测试训练师",
+        group_id: str = "",
+        umo: str = "test:group:1001",
+    ):
+        self._sender_id = str(sender_id)
+        self.message_str = message_str
+        self._sender_name = sender_name
+        self._group_id = str(group_id)
+        self.unified_msg_origin = umo
+        self.stopped = False
+        self.sent: List[Any] = []
+
+    def get_sender_id(self) -> str:
+        return self._sender_id
+
+    def get_sender_name(self) -> str:
+        return self._sender_name
+
+    def get_group_id(self) -> str:
+        return self._group_id
+
+    def get_platform_name(self) -> str:
+        return "test"
+
+    def plain_result(self, text: str) -> str:
+        return text
+
+    def chain_result(self, chain: List[Any]) -> List[Any]:
+        return chain
+
+    def stop_event(self) -> None:
+        self.stopped = True
+
+    async def send(self, msg: Any) -> None:
+        self.sent.append(msg)
+
+
+class FakeContext:
+    def __init__(self):
+        self.registered_web_apis: List[tuple] = []
+
+    def register_web_api(self, route: str, view_handler: Callable, methods: List[str], desc: str = ""):
+        self.registered_web_apis.append((route, view_handler, list(methods), desc))
+
+
+class FakeRequest:
+    def __init__(self, query: Optional[Dict[str, Any]] = None, body: Any = None):
+        self.query = query or {}
+        self._body = {} if body is None else body
+
+    async def json(self, default: Any = None) -> Any:
+        return self._body if self._body is not None else default
+
+
+def install_astrbot_stub(data_root: Path) -> None:
+    astrbot = types.ModuleType("astrbot")
+    api = types.ModuleType("astrbot.api")
+    event_mod = types.ModuleType("astrbot.api.event")
+    star_mod = types.ModuleType("astrbot.api.star")
+    web_mod = types.ModuleType("astrbot.api.web")
+    comp_mod = types.ModuleType("astrbot.api.message_components")
+    core_mod = types.ModuleType("astrbot.core")
+    core_star_mod = types.ModuleType("astrbot.core.star")
+    core_filter_mod = types.ModuleType("astrbot.core.star.filter")
+    core_emt_mod = types.ModuleType("astrbot.core.star.filter.event_message_type")
+    core_utils_mod = types.ModuleType("astrbot.core.utils")
+    core_sw_mod = types.ModuleType("astrbot.core.utils.session_waiter")
+
+    api.logger = logging.getLogger("astrbot_spirit_test")
+    api.AstrBotConfig = dict
+
+    class _Filter:
+        @staticmethod
+        def command(name: str, alias: Any = None):
+            def decorator(fn):
+                fn._cmd_name = name
+                fn._cmd_alias = set(alias) if alias else set()
+                return fn
+            return decorator
+
+        @staticmethod
+        def command_group(name: str):
+            raise AssertionError(f"不允许使用 command_group({name})")
+
+        @staticmethod
+        def event_message_type(msg_type: Any, priority: int = 0):
+            def decorator(fn):
+                fn._event_message_type = msg_type
+                fn._priority = priority
+                return fn
+            return decorator
+
+    event_mod.AstrMessageEvent = FakeEvent
+    event_mod.MessageChain = list
+    event_mod.filter = _Filter
+
+    class _Star:
+        def __init__(self, context: Any):
+            self.context = context
+
+    class _StarTools:
+        @staticmethod
+        def get_data_dir(plugin_name: str = "astrbot_plugin_spirit") -> Path:
+            p = Path(data_root) / plugin_name
+            p.mkdir(parents=True, exist_ok=True)
+            return p
+
+    star_mod.Context = FakeContext
+    star_mod.Star = _Star
+    star_mod.StarTools = _StarTools
+    core_star_mod.StarTools = _StarTools
+
+    class _EventMessageType:
+        ALL = "ALL"
+
+    core_emt_mod.EventMessageType = _EventMessageType
+
+    class _SessionFilter:
+        def filter(self, event: Any) -> str:
+            return event.unified_msg_origin
+
+    class _SessionController:
+        def keep(self, **kwargs):
+            pass
+
+        def stop(self):
+            pass
+
+    def _session_waiter(**kwargs):
+        def decorator(fn):
+            async def wrapper(event, session_filter=None):
+                return None
+            return wrapper
+        return decorator
+
+    core_sw_mod.session_waiter = _session_waiter
+    core_sw_mod.SessionController = _SessionController
+    core_sw_mod.SessionFilter = _SessionFilter
+
+    web_mod.request = FakeRequest()
+    web_mod.json_response = lambda data, status_code=200: {"status": status_code, "data": data}
+    web_mod.error_response = lambda msg, status_code=400: {"status": status_code, "error": msg}
+
+    comp_mod.Image = FakeImage
+
+    for name, mod in [
+        ("astrbot", astrbot),
+        ("astrbot.api", api),
+        ("astrbot.api.event", event_mod),
+        ("astrbot.api.star", star_mod),
+        ("astrbot.api.web", web_mod),
+        ("astrbot.api.message_components", comp_mod),
+        ("astrbot.core", core_mod),
+        ("astrbot.core.star", core_star_mod),
+        ("astrbot.core.star.filter", core_filter_mod),
+        ("astrbot.core.star.filter.event_message_type", core_emt_mod),
+        ("astrbot.core.utils", core_utils_mod),
+        ("astrbot.core.utils.session_waiter", core_sw_mod),
+    ]:
+        sys.modules[name] = mod
+
+
+def load_plugin(tmp_dir: Path, config: Optional[Dict[str, Any]] = None):
+    install_astrbot_stub(tmp_dir)
+    plugin_root = Path(__file__).resolve().parent.parent
+    parent = str(plugin_root.parent)
+    if parent not in sys.path:
+        sys.path.insert(0, parent)
+    pkg_name = plugin_root.name
+    main_mod = importlib.import_module(f"{pkg_name}.main")
+    ctx = FakeContext()
+    plugin = main_mod.SpiritGamePlugin(ctx, config or {})
+    return plugin, ctx
+
+
+async def run_cmd(gen) -> List[Any]:
+    out: List[Any] = []
+    async for item in gen:
+        out.append(item)
+    return out

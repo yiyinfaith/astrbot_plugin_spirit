@@ -1,0 +1,468 @@
+{
+  "撞击": {
+    "name": "撞击",
+    "description": "用身体撞向对手的基础攻击",
+    "type": "normal",
+    "category": "physical",
+    "power": 40,
+    "accuracy": 100,
+    "effects": []
+  },
+  "电光一闪": {
+    "name": "电光一闪",
+    "description": "以极快速度冲撞对手，必定先制",
+    "type": "normal",
+    "category": "physical",
+    "power": 40,
+    "accuracy": 100,
+    "priority": 1,
+    "effects": []
+  },
+  "火球术": {
+    "name": "火球术",
+    "description": "发射炽热的火球攻击对手",
+    "type": "fire",
+    "category": "special",
+    "power": 45,
+    "accuracy": 100,
+    "effects": [{"type": "burn", "chance": 10}]
+  },
+  "烈焰爪": {
+    "name": "烈焰爪",
+    "description": "用燃烧的爪子撕裂对手",
+    "type": "fire",
+    "category": "physical",
+    "power": 55,
+    "accuracy": 100,
+    "effects": [{"type": "burn", "chance": 10}]
+  },
+  "火焰吐息": {
+    "name": "火焰吐息",
+    "description": "喷出灼热的火焰气息",
+    "type": "fire",
+    "category": "special",
+    "power": 65,
+    "accuracy": 95,
+    "effects": [{"type": "burn", "chance": 20}]
+  },
+  "喷射火焰": {
+    "name": "喷射火焰",
+    "description": "喷出猛烈的火焰攻击对手",
+    "type": "fire",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": [{"type": "burn", "chance": 10}]
+  },
+  "水枪": {
+    "name": "水枪",
+    "description": "喷射水流攻击对手",
+    "type": "water",
+    "category": "special",
+    "power": 40,
+    "accuracy": 100,
+    "effects": []
+  },
+  "泡沫": {
+    "name": "泡沫",
+    "description": "喷出大量泡沫攻击，可能降低速度",
+    "type": "water",
+    "category": "special",
+    "power": 40,
+    "accuracy": 100,
+    "effects": [{"type": "speed_down", "value": 20, "duration": 3, "chance": 10}]
+  },
+  "水流环": {
+    "name": "水流环",
+    "description": "用水环包裹自己，每回合恢复HP",
+    "type": "water",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "regen", "value": 6, "target": "self"}]
+  },
+  "冲浪": {
+    "name": "冲浪",
+    "description": "掀起巨浪攻击周围所有目标",
+    "type": "water",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": []
+  },
+  "藤鞭": {
+    "name": "藤鞭",
+    "description": "用藤蔓抽打对手",
+    "type": "grass",
+    "category": "physical",
+    "power": 45,
+    "accuracy": 100,
+    "effects": []
+  },
+  "飞叶快刀": {
+    "name": "飞叶快刀",
+    "description": "飞出锋利的叶片切割对手，容易击中要害",
+    "type": "grass",
+    "category": "physical",
+    "power": 55,
+    "accuracy": 95,
+    "effects": [{"type": "critical", "bonus": 1}]
+  },
+  "寄生种子": {
+    "name": "寄生种子",
+    "description": "在对手身上种下种子，每回合吸取HP",
+    "type": "grass",
+    "category": "status",
+    "power": 0,
+    "accuracy": 90,
+    "effects": [{"type": "leech_seed"}]
+  },
+  "光合作用": {
+    "name": "光合作用",
+    "description": "利用阳光恢复HP",
+    "type": "grass",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "heal", "value": 50, "target": "self"}]
+  },
+  "电击": {
+    "name": "电击",
+    "description": "释放电流攻击对手，可能造成麻痹",
+    "type": "electric",
+    "category": "special",
+    "power": 40,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 10}]
+  },
+  "电光": {
+    "name": "电光",
+    "description": "用电流冲撞对手，可能造成麻痹",
+    "type": "electric",
+    "category": "physical",
+    "power": 65,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 30}]
+  },
+  "十万伏特": {
+    "name": "十万伏特",
+    "description": "释放强力电击攻击对手",
+    "type": "electric",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 10}]
+  },
+  "电磁波": {
+    "name": "电磁波",
+    "description": "发射电磁波使对手麻痹",
+    "type": "electric",
+    "category": "status",
+    "power": 0,
+    "accuracy": 90,
+    "effects": [{"type": "paralysis", "chance": 100}]
+  },
+  "冰冻光束": {
+    "name": "冰冻光束",
+    "description": "发射冰冻光线攻击，可能冻结对手",
+    "type": "ice",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": [{"type": "freeze", "chance": 10}]
+  },
+  "暴风雪": {
+    "name": "暴风雪",
+    "description": "召唤暴风雪攻击，可能冻结对手",
+    "type": "ice",
+    "category": "special",
+    "power": 110,
+    "accuracy": 70,
+    "effects": [{"type": "freeze", "chance": 10}]
+  },
+  "冰冻拳": {
+    "name": "冰冻拳",
+    "description": "用冰冻的拳头击打对手",
+    "type": "ice",
+    "category": "physical",
+    "power": 75,
+    "accuracy": 100,
+    "effects": [{"type": "freeze", "chance": 10}]
+  },
+  "地震": {
+    "name": "地震",
+    "description": "引发地震攻击周围所有目标",
+    "type": "ground",
+    "category": "physical",
+    "power": 100,
+    "accuracy": 100,
+    "effects": []
+  },
+  "泥巴射击": {
+    "name": "泥巴射击",
+    "description": "向对手投掷泥巴，必定降低命中率",
+    "type": "ground",
+    "category": "special",
+    "power": 55,
+    "accuracy": 95,
+    "effects": [{"type": "accuracy_down", "value": 20, "duration": 3, "chance": 100}]
+  },
+  "光之壁": {
+    "name": "光之壁",
+    "description": "展开光之屏障，大幅提升特防",
+    "type": "light",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "sp_defense_up", "value": 40, "duration": 3}]
+  },
+  "圣光术": {
+    "name": "圣光术",
+    "description": "释放圣洁光芒攻击黑暗属性有加成",
+    "type": "light",
+    "category": "special",
+    "power": 80,
+    "accuracy": 100,
+    "effects": []
+  },
+  "暗影球": {
+    "name": "暗影球",
+    "description": "投掷暗影能量球攻击，可能降低特防",
+    "type": "dark",
+    "category": "special",
+    "power": 80,
+    "accuracy": 100,
+    "effects": [{"type": "sp_defense_down", "value": 20, "duration": 3, "chance": 20}]
+  },
+  "暗黑火焰": {
+    "name": "暗黑火焰",
+    "description": "释放被黑暗侵蚀的火焰",
+    "type": "dark",
+    "category": "special",
+    "power": 85,
+    "accuracy": 100,
+    "effects": [{"type": "burn", "chance": 20}]
+  },
+  "恶意追击": {
+    "name": "恶意追击",
+    "description": "追击逃跑的对手，威力翻倍",
+    "type": "dark",
+    "category": "physical",
+    "power": 40,
+    "accuracy": 100,
+    "effects": []
+  },
+  "守护": {
+    "name": "守护",
+    "description": "进入防御姿态，本回合免疫所有伤害",
+    "type": "normal",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "priority": 4,
+    "effects": [{"type": "protect"}]
+  },
+  "剑舞": {
+    "name": "剑舞",
+    "description": "激烈舞动提升攻击力",
+    "type": "normal",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "attack_up", "value": 40, "duration": 3}]
+  },
+  "高速移动": {
+    "name": "高速移动",
+    "description": "放松身体大幅提高速度",
+    "type": "normal",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "speed_up", "value": 40, "duration": 3}]
+  },
+  "冰柱针": {
+    "name": "冰柱针",
+    "description": "发射锋利的冰柱刺向对手",
+    "type": "ice",
+    "category": "physical",
+    "power": 50,
+    "accuracy": 100,
+    "effects": [{"type": "freeze", "chance": 5}]
+  },
+  "极光冲击": {
+    "name": "极光冲击",
+    "description": "释放七彩极光能量冲击对手，可能降低特防",
+    "type": "ice",
+    "category": "special",
+    "power": 85,
+    "accuracy": 95,
+    "effects": [{"type": "sp_defense_down", "value": 20, "duration": 3, "chance": 30}]
+  },
+  "岩石封锁": {
+    "name": "岩石封锁",
+    "description": "用岩石包围对手，必定降低速度",
+    "type": "ground",
+    "category": "physical",
+    "power": 60,
+    "accuracy": 95,
+    "effects": [{"type": "speed_down", "value": 20, "duration": 3, "chance": 100}]
+  },
+  "大地之力": {
+    "name": "大地之力",
+    "description": "从地下释放大地能量攻击，可能降低特防",
+    "type": "ground",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": [{"type": "sp_defense_down", "value": 20, "duration": 3, "chance": 10}]
+  },
+  "月光": {
+    "name": "月光",
+    "description": "沐浴月光恢复HP",
+    "type": "light",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "heal", "value": 50, "target": "self"}]
+  },
+  "神圣光辉": {
+    "name": "神圣光辉",
+    "description": "释放神圣光芒净化黑暗",
+    "type": "light",
+    "category": "special",
+    "power": 95,
+    "accuracy": 100,
+    "effects": []
+  },
+  "暗夜突袭": {
+    "name": "暗夜突袭",
+    "description": "从暗影中突然袭击，必定先制",
+    "type": "dark",
+    "category": "physical",
+    "power": 50,
+    "accuracy": 100,
+    "priority": 1,
+    "effects": []
+  },
+  "噩梦": {
+    "name": "噩梦",
+    "description": "让对手陷入噩梦，持续扣血",
+    "type": "dark",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "nightmare"}]
+  },
+  "烈火冲撞": {
+    "name": "烈火冲撞",
+    "description": "全身缠绕火焰冲撞对手",
+    "type": "fire",
+    "category": "physical",
+    "power": 80,
+    "accuracy": 85,
+    "effects": [{"type": "burn", "chance": 30}, {"type": "recoil", "value": 25}]
+  },
+  "火焰旋涡": {
+    "name": "火焰旋涡",
+    "description": "用火焰旋涡困住对手",
+    "type": "fire",
+    "category": "special",
+    "power": 35,
+    "accuracy": 85,
+    "effects": [{"type": "trap", "turns": 4}]
+  },
+  "水流飞射": {
+    "name": "水流飞射",
+    "description": "高压水流攻击，必定先制",
+    "type": "water",
+    "category": "special",
+    "power": 40,
+    "accuracy": 100,
+    "priority": 1,
+    "effects": []
+  },
+  "潮汐冲击": {
+    "name": "潮汐冲击",
+    "description": "召唤潮汐力量冲击对手",
+    "type": "water",
+    "category": "special",
+    "power": 85,
+    "accuracy": 100,
+    "effects": []
+  },
+  "花瓣飞舞": {
+    "name": "花瓣飞舞",
+    "description": "释放漫天花瓣攻击对手",
+    "type": "grass",
+    "category": "special",
+    "power": 90,
+    "accuracy": 100,
+    "effects": []
+  },
+  "催眠粉": {
+    "name": "催眠粉",
+    "description": "撒出催眠花粉使对手睡眠",
+    "type": "grass",
+    "category": "status",
+    "power": 0,
+    "accuracy": 75,
+    "effects": [{"type": "sleep", "chance": 100}]
+  },
+  "雷电拳": {
+    "name": "雷电拳",
+    "description": "用雷电缠绕的拳头击打对手",
+    "type": "electric",
+    "category": "physical",
+    "power": 75,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 10}]
+  },
+  "闪电链": {
+    "name": "闪电链",
+    "description": "释放连锁闪电攻击",
+    "type": "electric",
+    "category": "special",
+    "power": 70,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 20}]
+  },
+  "冥想": {
+    "name": "冥想",
+    "description": "静心冥想，提升特攻和特防",
+    "type": "normal",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [
+      {"type": "sp_attack_up", "value": 20, "duration": 3},
+      {"type": "sp_defense_up", "value": 20, "duration": 3}
+    ]
+  },
+  "铁壁": {
+    "name": "铁壁",
+    "description": "硬化身体，大幅提升防御",
+    "type": "normal",
+    "category": "status",
+    "power": 0,
+    "accuracy": 100,
+    "effects": [{"type": "defense_up", "value": 40, "duration": 3}]
+  },
+  "觉醒之力": {
+    "name": "觉醒之力",
+    "description": "释放自身潜能攻击",
+    "type": "normal",
+    "category": "special",
+    "power": 60,
+    "accuracy": 100,
+    "effects": []
+  },
+  "龙息": {
+    "name": "龙息",
+    "description": "喷出神秘的龙之气息",
+    "type": "fire",
+    "category": "special",
+    "power": 60,
+    "accuracy": 100,
+    "effects": [{"type": "paralysis", "chance": 30}]
+  }
+}

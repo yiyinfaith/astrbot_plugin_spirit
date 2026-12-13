@@ -1,0 +1,8 @@
+{
+  "views": {
+    "dashboard": {
+      "title": "Spirit World Admin",
+      "description": "Manage trainers, spirit inventories, monster templates, skills, regions, bosses, items, and world rules."
+    }
+  }
+}
