@@ -369,7 +369,7 @@ function renderSidebar() {
         </div>
       </div>
       <nav class="nav">${navHtml}</nav>
-      <div class="sidebar-foot">v${esc(state.meta?.version || '1.0.0')}</div>
+      <div class="sidebar-foot">v${esc(state.meta?.version || '1.0.1')}</div>
     </aside>`;
 }
 

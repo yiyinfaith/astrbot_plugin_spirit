@@ -5,11 +5,11 @@ from __future__ import annotations
 import asyncio
 import importlib
 import inspect
-import logging
 import sys
 import types
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
+from unittest.mock import MagicMock
 
 
 class GreedyStr(str):
@@ -176,7 +176,7 @@ def install_astrbot_stub(data_root: Path) -> None:
     core_utils_mod = types.ModuleType("astrbot.core.utils")
     core_sw_mod = types.ModuleType("astrbot.core.utils.session_waiter")
 
-    api.logger = logging.getLogger("astrbot_spirit_test")
+    api.logger = MagicMock()
     api.AstrBotConfig = dict
 
     class _Filter:

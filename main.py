@@ -26,7 +26,7 @@ from .handlers import (
 from .webui import SpiritAdminAPI
 
 PLUGIN_NAME = "astrbot_plugin_spirit"
-PLUGIN_VERSION = "1.0.0"
+PLUGIN_VERSION = "1.0.1"
 LOCK_TIMEOUT = 60  # 等待同一玩家上一条指令的最长秒数
 
 
@@ -319,7 +319,7 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵排行", alias={"精灵排行榜"})
     async def cmd_rank(self, event: AstrMessageEvent, rank_type: str = "胜场"):
-        """查看全服排行榜"""
+        """[胜场|等级|金币|钻石|精灵|爬塔|切磋]，查看排行榜，默认按胜场"""
         async for result in self._guard(event, self.player_handlers.cmd_rank(event, rank_type)):
             yield result
 
@@ -327,19 +327,19 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵背包")
     async def cmd_bag(self, event: AstrMessageEvent, category: str = ""):
-        """查看精灵与物品背包（支持筛选：精灵 / 物品）"""
+        """[精灵|物品]，查看背包，不填显示全部"""
         async for result in self._guard(event, self.monster_handlers.cmd_bag(event, category)):
             yield result
 
     @filter.command("精灵详情")
     async def cmd_detail(self, event: AstrMessageEvent, target: GreedyStr):
-        """不填查看自己的全部精灵；填序号、名称或昵称查看详情，也可查道具、技能或首领"""
+        """[序号|名称|昵称]，查看精灵、道具、技能或首领，不填列出自己的精灵"""
         async for result in self._guard(event, self.monster_handlers.cmd_detail(event, target)):
             yield result
 
     @filter.command("精灵学习")
     async def cmd_learn(self, event: AstrMessageEvent, index: int = 0, skill_name: str = "", slot: int = 0):
-        """查看可学习的技能，学习或替换技能"""
+        """<精灵序号> [技能] [替换位置]，学习或替换技能，只填序号查看可学技能"""
         async for result in self._guard(
             event, self.monster_handlers.cmd_learn(event, index, skill_name, slot), allow_in_battle=False
         ):
@@ -353,32 +353,32 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵上阵")
     async def cmd_deploy(self, event: AstrMessageEvent, index: int = 0):
-        """从背包上阵精灵到队伍"""
+        """<背包序号>，让精灵加入战斗队伍"""
         async for result in self._guard(event, self.monster_handlers.cmd_deploy(event, index), allow_in_battle=False):
             yield result
 
     @filter.command("精灵下阵")
     async def cmd_withdraw(self, event: AstrMessageEvent, position: int = 0):
-        """将精灵从队伍移回背包"""
+        """<队伍位置>，将精灵移回背包"""
         async for result in self._guard(event, self.monster_handlers.cmd_withdraw(event, position), allow_in_battle=False):
             yield result
 
     @filter.command("精灵进化")
     async def cmd_evolve(self, event: AstrMessageEvent, index: int = 0):
-        """进化精灵"""
+        """[精灵序号]，进化精灵，不填查看可进化的精灵"""
         async for result in self._guard(event, self.monster_handlers.cmd_evolve(event, index), allow_in_battle=False):
             yield result
 
     @filter.command("精灵改名")
     async def cmd_rename(self, event: AstrMessageEvent, args: GreedyStr):
-        """给精灵起昵称"""
+        """<精灵序号> <昵称>，给精灵起昵称"""
         index, _, new_name = args.partition(" ")
         async for result in self._guard(event, self.monster_handlers.cmd_rename(event, _safe_int(index, 0), new_name), allow_in_battle=False):
             yield result
 
     @filter.command("精灵放生")
     async def cmd_release(self, event: AstrMessageEvent, index: int = 0):
-        """放生精灵"""
+        """<精灵序号>，放生精灵"""
         async for result in self._guard(event, self.monster_handlers.cmd_release(event, index), allow_in_battle=False):
             yield result
 
@@ -386,19 +386,19 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵历练")
     async def cmd_battle(self, event: AstrMessageEvent, option: str = "", times: str = ""):
-        """历练场：与等级相近的野生精灵战斗，可指定属性，填次数自动连打"""
+        """[属性] [次数]，与等级相近的野生精灵战斗，填次数自动连打"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle(event, option, times)):
             yield result
 
     @filter.command("精灵爬塔")
     async def cmd_tower(self, event: AstrMessageEvent, floor: str = "", times: str = ""):
-        """挑战无尽塔下一层，填层数重打已通过的层，再填次数自动连打"""
+        """[层数] [次数]，不填挑战下一层；填层数重打已通过的层，再填次数自动连打"""
         async for result in self._guard(event, self.tower_handlers.cmd_tower(event, floor, times)):
             yield result
 
     @filter.command("精灵切磋")
     async def cmd_pvp(self, event: AstrMessageEvent, args: GreedyStr):
-        """@玩家 发起切磋，或填「接受」「拒绝」回应邀请"""
+        """<@玩家|接受|拒绝>，发起或回应切磋"""
         async for result in self._guard(event, self.pvp_handlers.cmd_pvp(event, args)):
             yield result
 
@@ -412,7 +412,7 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵技能")
     async def cmd_battle_skill(self, event: AstrMessageEvent, skill_index: int = 0):
-        """战斗中释放对应序号（1~4）的技能"""
+        """<1~4>，战斗中使用对应序号的技能"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_skill(event, skill_index)):
             yield result
 
@@ -424,19 +424,19 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵捕捉")
     async def cmd_battle_catch(self, event: AstrMessageEvent, ball_name: str = ""):
-        """战斗中查看可用精灵球或投球捕捉野生精灵"""
+        """[精灵球名]，战斗中捕捉野生精灵，不填查看可用的精灵球"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_catch(event, ball_name)):
             yield result
 
     @filter.command("精灵道具")
     async def cmd_battle_item(self, event: AstrMessageEvent, item_name: str = ""):
-        """战斗中查看或使用药水等战斗道具"""
+        """[物品名]，战斗中使用道具，不填查看可用的道具"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_item(event, item_name)):
             yield result
 
     @filter.command("精灵切换")
     async def cmd_battle_switch(self, event: AstrMessageEvent, position: int = 0):
-        """战斗中查看或切换出战精灵"""
+        """[序号]，战斗中切换精灵，不填查看可切换的精灵"""
         async for result in self._guard(event, self.battle_handlers.cmd_battle_switch(event, position)):
             yield result
 
@@ -444,25 +444,25 @@ class SpiritGamePlugin(Star):
 
     @filter.command("精灵商店")
     async def cmd_shop(self, event: AstrMessageEvent, category: str = ""):
-        """查看商店"""
+        """[分类]，查看商店，分类如 精灵球、药水、进化石"""
         async for result in self._guard(event, self.player_handlers.cmd_shop(event, category)):
             yield result
 
     @filter.command("精灵购买")
     async def cmd_buy(self, event: AstrMessageEvent, item_name: str = "", amount: int = 1):
-        """购买物品"""
+        """<物品名> [数量]，购买物品"""
         async for result in self._guard(event, self.player_handlers.cmd_buy(event, item_name, amount)):
             yield result
 
     @filter.command("精灵出售")
     async def cmd_sell(self, event: AstrMessageEvent, item_name: str = "", amount: int = 1):
-        """出售物品"""
+        """<物品名> [数量]，出售物品换取金币"""
         async for result in self._guard(event, self.player_handlers.cmd_sell(event, item_name, amount)):
             yield result
 
     @filter.command("精灵使用")
     async def cmd_use_item(self, event: AstrMessageEvent, item_name: str = "", target: int = 1, extra: str = ""):
-        """使用物品"""
+        """<物品名> [精灵序号] [属性|技能位置]，使用物品，最后一项仅部分养成道具需要"""
         async for result in self._guard(event, self.player_handlers.cmd_use_item(event, item_name, target, extra)):
             yield result
 

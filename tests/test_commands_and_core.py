@@ -17,7 +17,7 @@ def test_metadata_and_schema_integrity():
     assert "name: astrbot_plugin_spirit" in meta_text
     assert "display_name: 精灵对战" in meta_text
     assert "category: game" in meta_text
-    assert "version: v1.0.0" in meta_text
+    assert "version: v1.0.1" in meta_text
     assert "name: dashboard" in meta_text
     assert "target: plugin_page" in meta_text
 
